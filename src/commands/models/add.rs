@@ -216,6 +216,23 @@ pub async fn run(
         |(u, f, t)| (Some(u), Some(f), Some(t)),
     );
 
+    println!("Checking for vision / multimodal support...");
+    let mmproj = match &repo_id {
+        Some(repo_id) => hf_search::find_mmproj_in_repo(repo_id)
+            .await
+            .unwrap_or(None),
+        None => None,
+    };
+    match &mmproj {
+        Some((_, mmproj_filename)) => println!(
+            "Vision: found projector '{mmproj_filename}' — will download alongside the \
+             main file so images work at serve time."
+        ),
+        None => println!("Vision: text-only model (no mmproj projector in the repo)."),
+    }
+    let (mmproj_url, mmproj_filename) =
+        mmproj.map_or((None, None), |(u, f)| (Some(u), Some(f)));
+
     entries.push(ModelEntry {
         name: name.clone(),
         hf_url: download_url.clone(),
@@ -230,6 +247,10 @@ pub async fn run(
         draft_filename,
         draft_spec_type,
         draft_downloaded: false,
+        vision_checked: true,
+        mmproj_url,
+        mmproj_filename,
+        mmproj_downloaded: false,
         local_source: None,
     });
     manifest::save(&entries)?;
@@ -315,6 +336,27 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         println!("MTP / speculative decoding: not available for this model.");
     }
 
+    println!("Checking for vision / multimodal support...");
+    let mmproj_filename = match sibling_mmproj(&src) {
+        Some(mmproj_src) => {
+            println!("Vision: found projector {}", mmproj_src.display());
+            match bring_in_mmproj(&mmproj_src, mode).await {
+                Ok(filename) => Some(filename),
+                Err(e) => {
+                    // The main model is already registered and usable text-only;
+                    // a projector that can't be linked shouldn't undo that.
+                    eprintln!("Vision: could not register the projector ({e:#}) — \
+                               continuing text-only.");
+                    None
+                }
+            }
+        }
+        None => {
+            println!("Vision: text-only model (no mmproj-*.gguf next to the file).");
+            None
+        }
+    };
+
     entries.push(ModelEntry {
         name: name.clone(),
         hf_url: String::new(),
@@ -329,6 +371,10 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         draft_filename: None,
         draft_spec_type: None,
         draft_downloaded: false,
+        vision_checked: true,
+        mmproj_url: None,
+        mmproj_downloaded: mmproj_filename.is_some(),
+        mmproj_filename,
         local_source: Some(src.display().to_string()),
     });
     manifest::save(&entries)?;
@@ -338,6 +384,54 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         manifest::format_bytes(size)
     );
     Ok(())
+}
+
+/// Find the multimodal projector that sits next to a locally-added GGUF.
+/// VLM repos downloaded by hand (git clone, hf CLI) keep `mmproj-*.gguf` in
+/// the same directory as the weights, and it is the only marker that the file
+/// is a VLM at all.
+pub fn sibling_mmproj(model_src: &Path) -> Option<PathBuf> {
+    let dir = model_src.parent()?;
+    let mut candidates: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+            name.is_some_and(|n| n.contains("mmproj") && n.ends_with(".gguf")) && p.is_file()
+        })
+        .collect();
+    // Deterministic pick when a directory holds several precisions.
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+/// Copy or link a projector found on disk into `models_dir()`, returning its
+/// filename there. An identical file already in place is left alone, so
+/// re-registering a model is idempotent.
+async fn bring_in_mmproj(src: &Path, mode: LocalMode) -> Result<String> {
+    let filename = src
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .ok_or_else(|| anyhow::anyhow!("Cannot derive a filename from {}", src.display()))?;
+    let dest = manifest::models_dir().join(&filename);
+
+    if dest == src || dest.exists() {
+        println!("Vision: projector already in place at {}", dest.display());
+        return Ok(filename);
+    }
+
+    match mode {
+        LocalMode::Copy => {
+            let size = std::fs::metadata(src)?.len();
+            copy_into_models_dir(src, &dest, size).await?;
+        }
+        LocalMode::Link => {
+            link_into_models_dir(src, &dest)?;
+            println!("Linked {} -> {}", dest.display(), src.display());
+        }
+    }
+    Ok(filename)
 }
 
 async fn copy_into_models_dir(src: &Path, dest: &Path, size: u64) -> Result<()> {
@@ -369,13 +463,13 @@ async fn copy_into_models_dir(src: &Path, dest: &Path, size: u64) -> Result<()> 
 }
 
 #[cfg(unix)]
-fn link_into_models_dir(src: &Path, dest: &Path) -> Result<()> {
+pub fn link_into_models_dir(src: &Path, dest: &Path) -> Result<()> {
     std::os::unix::fs::symlink(src, dest)
         .with_context(|| format!("symlinking {} -> {}", dest.display(), src.display()))
 }
 
 #[cfg(windows)]
-fn link_into_models_dir(src: &Path, dest: &Path) -> Result<()> {
+pub fn link_into_models_dir(src: &Path, dest: &Path) -> Result<()> {
     // Symlinks need Developer Mode or an elevated shell on Windows; a hard
     // link works unprivileged as long as both paths are on the same volume.
     std::os::windows::fs::symlink_file(src, dest)
@@ -392,7 +486,7 @@ fn link_into_models_dir(src: &Path, dest: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hf_repo_model_id, is_model_id, local_gguf_path, LocalMode};
+    use super::{hf_repo_model_id, is_model_id, local_gguf_path, sibling_mmproj, LocalMode};
 
     fn blob_to_resolve(url: &str) -> String {
         url.replace("/blob/", "/resolve/")
@@ -504,5 +598,25 @@ mod tests {
             None
         );
         assert_eq!(hf_repo_model_id("not-a-url"), None);
+    }
+
+    #[test]
+    fn sibling_mmproj_found_next_to_the_weights() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("NuExtract3-Q8_0.gguf");
+        let mmproj = dir.path().join("mmproj-NuExtract3-BF16.gguf");
+        std::fs::write(&model, b"GGUF").unwrap();
+        std::fs::write(&mmproj, b"GGUF").unwrap();
+        assert_eq!(sibling_mmproj(&model), Some(mmproj));
+    }
+
+    #[test]
+    fn sibling_mmproj_absent_for_a_text_only_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("Qwen3-4B-Q4_K_M.gguf");
+        std::fs::write(&model, b"GGUF").unwrap();
+        // A same-named non-GGUF file must not be mistaken for a projector.
+        std::fs::write(dir.path().join("mmproj-notes.txt"), b"x").unwrap();
+        assert_eq!(sibling_mmproj(&model), None);
     }
 }

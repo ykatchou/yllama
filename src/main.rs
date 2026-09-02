@@ -37,7 +37,8 @@ COMMANDS:
     models list   List all registered models
     models add    Register a model URL
     models download  Download a registered model
-    models sync   Backfill MTP detection for models registered before it existed
+    models sync   Reconcile the manifest: backfill MTP + vision detection
+                  and re-fetch any registered file missing from disk
     models delete   Remove a model from cache
 
   MTP (multi-token prediction / self-speculative decoding) is detected
@@ -47,6 +48,13 @@ COMMANDS:
   serve time via `--spec-type draft-mtp` when available — no flags
   needed. Run `models sync` to backfill detection for models added
   before this existed.
+
+  VISION is detected the same way: a VLM ships a separate `mmproj-*.gguf`
+  projector, fetched on `models add` and passed to llama-server as
+  `--mmproj` automatically at serve time. Without it the weights load
+  text-only and the server reports `modalities: {vision: false}`. Run
+  `models sync` to fetch the projector for models added before this
+  existed. Pass `--no-mmproj` after `--` to force text-only.
 
   INTEGRATION
     vibe          Launch Vibe (auto-starts server + syncs config)
@@ -313,7 +321,9 @@ enum ModelsSubcommand {
         /// Model name as shown in `yllama models list`
         name: String,
     },
-    /// Backfill MTP detection for models registered before it existed
+    /// Reconcile the manifest with the model repos and the models directory:
+    /// backfill MTP + vision (mmproj) detection for models registered before
+    /// that support existed, and re-fetch any registered file missing on disk
     Sync,
     /// Delete a model from the cache and remove it from the manifest
     Delete {

@@ -12,7 +12,13 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 - `yllama models add <path.gguf> [--link|--copy]`: Register a GGUF already on disk (`--link` symlinks it, the default; `--copy` duplicates it into `~/.yllama/models`).
 - `yllama models download <name>`: Download a registered model.
 - `yllama models list`: List all registered models.
+- `yllama models sync`: Reconcile the manifest — backfill MTP + vision (`mmproj`) detection for models registered before that support existed, and re-fetch any registered file missing from `~/.yllama/models`.
 - `yllama models delete <name>`: Remove a model from cache.
+
+### Vision (multimodal)
+- A VLM needs its `mmproj-*.gguf` projector; `models add` / `models sync` fetch it and `serve` passes it as `--mmproj` automatically.
+- Without it llama-server loads the weights text-only and reports `modalities: {"vision": false}` on `/props`.
+- Force text-only with `yllama serve <model> -- --no-mmproj`.
 
 ### Server Management
 - `yllama serve [model] [-- <flags>]`: Start llama-server as a background daemon.

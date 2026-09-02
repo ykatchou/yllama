@@ -100,6 +100,29 @@ pub async fn run(
         }
     }
 
+    // llama-server only auto-fetches a projector for `-hf` downloads; served
+    // from a local `-m` path it needs `--mmproj` spelled out, or the weights
+    // load text-only and `/props` reports `modalities: {vision: false}`.
+    let user_set_mmproj = all_extra
+        .iter()
+        .any(|a| matches!(a.as_str(), "--mmproj" | "-mm" | "--mmproj-url" | "-mmu"))
+        || all_extra.iter().any(|a| a == "--no-mmproj");
+    if !user_set_mmproj {
+        if let Some(mmproj_path) = manifest::mmproj_path(&entry) {
+            if manifest::vision_ready(&entry) {
+                println!("Vision: using projector '{}'.", mmproj_path.display());
+                all_extra.push("--mmproj".to_string());
+                all_extra.push(mmproj_path.to_string_lossy().into_owned());
+            } else {
+                println!(
+                    "Vision: projector '{}' is registered but not on disk — \
+                     serving text-only. Run `yllama models sync` to fetch it.",
+                    mmproj_path.display()
+                );
+            }
+        }
+    }
+
     if !all_extra.is_empty() {
         println!("Extra args: {}", all_extra.join(" "));
     }

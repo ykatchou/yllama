@@ -197,9 +197,57 @@ pub async fn find_drafter_in_repo(
     Ok(None)
 }
 
+/// Projector precision keywords in descending preference order. The
+/// projector is two orders of magnitude smaller than the weights it pairs
+/// with (675 MB against 4.5 GB for NuExtract3), so quantising it buys almost
+/// nothing and costs image fidelity — take the highest precision on offer.
+const MMPROJ_PRECISION: &[&str] = &["f32", "bf16", "f16", "q8_0"];
+
+/// Rank a projector filename: lower is better. Files whose precision isn't
+/// recognised sort after all the known ones.
+fn mmproj_rank(filename: &str) -> usize {
+    let lower = filename.to_lowercase();
+    MMPROJ_PRECISION
+        .iter()
+        .position(|p| lower.contains(p))
+        .unwrap_or(MMPROJ_PRECISION.len())
+}
+
+/// Pick the multimodal projector for a repo out of an already-fetched file
+/// listing. Split out from [`find_mmproj_in_repo`] so the selection rule is
+/// testable without network access.
+fn pick_mmproj(files: &[String]) -> Option<String> {
+    files
+        .iter()
+        .filter(|f| f.to_lowercase().contains("mmproj"))
+        .min_by_key(|f| (mmproj_rank(f), f.len()))
+        .cloned()
+}
+
+/// Look for the multimodal projector (`mmproj-*.gguf`) that a VLM repo ships
+/// alongside its text weights — e.g. numind/NuExtract3-GGUF carries
+/// `mmproj-NuExtract3-BF16.gguf`. llama-server only auto-fetches a projector
+/// for `-hf` downloads; served from a local `-m` path it needs `--mmproj`
+/// explicitly, and without it the model loads text-only and answers
+/// `modalities: {vision: false}` on `/props`.
+///
+/// The presence of a projector in the repo is also what marks the model as a
+/// VLM in the first place — the text GGUF carries no reliable flag of its own.
+///
+/// Returns `(download_url, filename)` for the projector if found.
+pub async fn find_mmproj_in_repo(repo_id: &str) -> Result<Option<(String, String)>> {
+    let files = list_gguf_files(repo_id).await?;
+    Ok(pick_mmproj(&files).map(|file| {
+        (
+            format!("https://huggingface.co/{}/resolve/main/{}", repo_id, file),
+            file,
+        )
+    }))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::repo_id_from_hf_url;
+    use super::{pick_mmproj, repo_id_from_hf_url};
 
     #[test]
     fn repo_id_parsed_from_resolve_url() {
@@ -214,5 +262,39 @@ mod tests {
     #[test]
     fn repo_id_none_for_non_hf_url() {
         assert_eq!(repo_id_from_hf_url("https://example.com/model.gguf"), None);
+    }
+
+    #[test]
+    fn mmproj_picked_out_of_repo_listing() {
+        let files = vec![
+            "NuExtract3-Q8_0.gguf".to_string(),
+            "mmproj-NuExtract3-BF16.gguf".to_string(),
+        ];
+        assert_eq!(
+            pick_mmproj(&files),
+            Some("mmproj-NuExtract3-BF16.gguf".to_string())
+        );
+    }
+
+    #[test]
+    fn highest_precision_mmproj_wins() {
+        let files = vec![
+            "mmproj-model-Q8_0.gguf".to_string(),
+            "mmproj-model-f16.gguf".to_string(),
+            "mmproj-model-f32.gguf".to_string(),
+        ];
+        assert_eq!(
+            pick_mmproj(&files),
+            Some("mmproj-model-f32.gguf".to_string())
+        );
+    }
+
+    #[test]
+    fn no_mmproj_in_a_text_only_repo() {
+        let files = vec![
+            "Qwen3-4B-Q4_K_M.gguf".to_string(),
+            "Qwen3-4B-Q8_0.gguf".to_string(),
+        ];
+        assert_eq!(pick_mmproj(&files), None);
     }
 }

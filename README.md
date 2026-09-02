@@ -112,6 +112,30 @@ MTP heads are still detected and enabled at serve time. `models list` shows
 `local: <path>` as the source, and flags an entry as `missing` if the file (or
 a symlink's target) is gone.
 
+### Vision (multimodal)
+
+A VLM is two GGUF files: the text weights and a separate `mmproj-*.gguf`
+projector that turns pixels into tokens. `models add` finds the projector in
+the same HF repo (or next to the file, for a local `.gguf`) and fetches it
+alongside the weights; `serve` then passes it as `--mmproj` on its own.
+
+```
+yllama models sync                  # fetch projectors for models added earlier
+yllama models list                  # VISION column: yes / missing / -
+yllama serve nuextract -- --no-mmproj   # force text-only
+```
+
+Without the projector, llama-server loads the weights text-only and answers
+`modalities: {"vision": false}` on `/props` — images are rejected even though
+the model is a VLM. Check it with:
+
+```
+curl -s localhost:4200/props | jq .modalities
+```
+
+`models sync` also re-fetches any registered file (weights, drafter or
+projector) that has gone missing from `~/.yllama/models`.
+
 ### Server
 
 ```

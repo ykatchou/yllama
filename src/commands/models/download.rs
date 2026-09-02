@@ -39,13 +39,31 @@ pub async fn run(name: &str) -> Result<()> {
     if let (Some(draft_url), Some(draft_filename)) =
         (entry.draft_url.clone(), entry.draft_filename.clone())
     {
-        if !entry.draft_downloaded {
-            let draft_dest = manifest::models_dir().join(&draft_filename);
+        let draft_dest = manifest::models_dir().join(&draft_filename);
+        // Re-fetch when the flag says downloaded but the file is gone, so a
+        // half-cleaned models dir heals itself instead of failing at serve time.
+        if !entry.draft_downloaded || !draft_dest.exists() {
             println!("\nDownloading drafter '{draft_filename}'...");
             download_with_resume(&draft_url, &draft_dest, &draft_filename, None).await?;
             for e in entries.iter_mut() {
                 if e.name == name {
                     e.draft_downloaded = true;
+                }
+            }
+            manifest::save(&entries)?;
+        }
+    }
+
+    if let (Some(mmproj_url), Some(mmproj_filename)) =
+        (entry.mmproj_url.clone(), entry.mmproj_filename.clone())
+    {
+        let mmproj_dest = manifest::models_dir().join(&mmproj_filename);
+        if !entry.mmproj_downloaded || !mmproj_dest.exists() {
+            println!("\nDownloading vision projector '{mmproj_filename}'...");
+            download_with_resume(&mmproj_url, &mmproj_dest, &mmproj_filename, None).await?;
+            for e in entries.iter_mut() {
+                if e.name == name {
+                    e.mmproj_downloaded = true;
                 }
             }
             manifest::save(&entries)?;

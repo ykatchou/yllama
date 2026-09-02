@@ -45,6 +45,22 @@ pub struct ModelEntry {
     /// Whether the drafter GGUF has been downloaded.
     #[serde(default)]
     pub draft_downloaded: bool,
+    /// Whether vision / multimodal support has been probed for this model
+    /// yet. Old manifest entries default to `false` so `yllama models sync`
+    /// knows to backfill them.
+    #[serde(default)]
+    pub vision_checked: bool,
+    /// Download URL for the multimodal projector (`mmproj-*.gguf`) that pairs
+    /// with this model, when the model is a VLM. Without it llama-server
+    /// loads the weights text-only and reports `modalities.vision: false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj_url: Option<String>,
+    /// Filename of the multimodal projector GGUF, relative to `models_dir()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj_filename: Option<String>,
+    /// Whether the projector GGUF is present in `models_dir()`.
+    #[serde(default)]
+    pub mmproj_downloaded: bool,
     /// For models registered from a file already on disk (`yllama models add
     /// <path.gguf>`), the absolute path the user pointed at. The entry in
     /// `models_dir()` is then a copy or a symlink of it, and there is nothing
@@ -95,6 +111,19 @@ pub fn model_path(entry: &ModelEntry) -> PathBuf {
 /// Does not check whether the file has actually been downloaded yet.
 pub fn draft_model_path(entry: &ModelEntry) -> Option<PathBuf> {
     entry.draft_filename.as_ref().map(|f| models_dir().join(f))
+}
+
+/// Path to the entry's multimodal projector GGUF, if one is registered.
+/// Does not check whether the file has actually been fetched yet.
+pub fn mmproj_path(entry: &ModelEntry) -> Option<PathBuf> {
+    entry.mmproj_filename.as_ref().map(|f| models_dir().join(f))
+}
+
+/// True when the model is a VLM whose projector is on disk, i.e. serving it
+/// will actually accept images.
+pub fn vision_ready(entry: &ModelEntry) -> bool {
+    entry.mmproj_downloaded
+        && mmproj_path(entry).is_some_and(|p| std::fs::symlink_metadata(&p).is_ok() && p.exists())
 }
 
 /// Return the active model: first, the user's marked default (if downloaded);

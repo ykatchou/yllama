@@ -14,14 +14,15 @@ pub fn run() -> Result<()> {
     let size_w = 10usize;
     let default_w = 9usize; // "*default" or " " padding
     let spec_w = 16usize;
+    let vision_w = 9usize;
 
     println!(
-        "{:<name_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  SOURCE",
-        "NAME", "STATUS", "SIZE", "DEFAULT", "SPEC-DECODE",
+        "{:<name_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  SOURCE",
+        "NAME", "STATUS", "SIZE", "DEFAULT", "SPEC-DECODE", "VISION",
     );
     println!(
         "{}",
-        "-".repeat(name_w + status_w + size_w + default_w + spec_w + 16)
+        "-".repeat(name_w + status_w + size_w + default_w + spec_w + vision_w + 18)
     );
 
     for e in &entries {
@@ -53,13 +54,24 @@ pub fn run() -> Result<()> {
         } else {
             "unchecked".to_string()
         };
+        // A VLM whose projector is registered but absent still answers
+        // text-only, so the two cases have to read differently.
+        let vision_str = if manifest::vision_ready(e) {
+            "yes"
+        } else if e.mmproj_filename.is_some() {
+            "missing"
+        } else if e.vision_checked {
+            "-"
+        } else {
+            "unchecked"
+        };
         let source = match &e.local_source {
             Some(path) => format!("local: {path}"),
             None => e.hf_url.clone(),
         };
         println!(
-            "{:<name_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {}",
-            e.name, status, size, default_str, spec_str, source,
+            "{:<name_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  {}",
+            e.name, status, size, default_str, spec_str, vision_str, source,
         );
     }
     Ok(())
