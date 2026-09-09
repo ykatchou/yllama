@@ -18,11 +18,15 @@ pub async fn run(
         });
     }
 
-    // Check if server is already running before asking for model selection
-    if llamacpp::is_running(cfg).await {
+    // `--host` / `--port` in the forwarded flags move the bind address, so the
+    // liveness probe has to look at the socket this invocation would use — not
+    // the configured default. Checked before model selection so the common
+    // "already up" case doesn't pop the interactive picker first.
+    let cli_cfg = llamacpp::effective_config(cfg, cli_extra_args);
+    if llamacpp::is_running(&cli_cfg).await {
         println!(
             "llama-server is already running on {}:{}",
-            cfg.host, cfg.port
+            cli_cfg.host, cli_cfg.port
         );
         return Ok(());
     }
@@ -126,6 +130,32 @@ pub async fn run(
     if !all_extra.is_empty() {
         println!("Extra args: {}", all_extra.join(" "));
     }
+
+    // The model's own `extra_args` can carry `--host`/`--port` too, so
+    // re-resolve over the full set and re-probe if that moved the target.
+    let effective = llamacpp::effective_config(cfg, &all_extra);
+    if (effective.host.as_str(), effective.port) != (cli_cfg.host.as_str(), cli_cfg.port)
+        && llamacpp::is_running(&effective).await
+    {
+        println!(
+            "llama-server is already running on {}:{}",
+            effective.host, effective.port
+        );
+        return Ok(());
+    }
+
+    // A single PID file means `yllama stop` / `yllama attach` follow whichever
+    // server started last — say so rather than silently orphaning the other.
+    if (effective.host.as_str(), effective.port) != (cfg.host.as_str(), cfg.port)
+        && llamacpp::is_running(cfg).await
+    {
+        println!(
+            "Note: another llama-server is still running on {}:{} — `yllama stop` \
+             and `yllama attach` will target this new one.",
+            cfg.host, cfg.port
+        );
+    }
+    let cfg = &effective;
 
     println!("Starting llama-server with model '{}'...", entry.name);
 

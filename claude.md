@@ -33,5 +33,6 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 - Changes should be committed along the way.
 - Background server with GPU layers: `yllama serve -- -ngl 35 -c 8192`
 - Foreground server (debug): `yllama start -- -ngl 35 -c 8192`
+- Second instance on another port: `yllama serve <model> -- --port 4202` (the `--port`/`--host` you forward is what `serve`/`start` probe for "already running"; note that `stop`/`attach` and the integrations still follow the last-started server / configured port).
 - Vibe with a specific theme: `yllama vibe -- --theme dark`
 - Vibe in a folder with extra flags: `yllama vibe ~/project -- --theme dark`

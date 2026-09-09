@@ -62,14 +62,21 @@ pub fn clear_pid() {
 fn base_cmd(cfg: &Config, model_path: &Path, extra_args: &[String]) -> std::process::Command {
     let mut cmd = std::process::Command::new(&cfg.server_bin);
     let threads = (num_cpus::get() as i32 - 2).max(1);
-    cmd.arg("-m")
-        .arg(model_path)
-        .arg("--host")
-        .arg(&cfg.host)
-        .arg("--port")
-        .arg(cfg.port.to_string())
-        .arg("-t")
-        .arg(threads.to_string());
+    cmd.arg("-m").arg(model_path);
+    // `cfg` already folds in any `--host`/`--port` from extra_args, so emit
+    // ours only when the user isn't passing their own copy of the flag.
+    let overrides = |flag: &str| {
+        extra_args
+            .iter()
+            .any(|a| a == flag || a.starts_with(&format!("{flag}=")))
+    };
+    if !overrides("--host") {
+        cmd.arg("--host").arg(&cfg.host);
+    }
+    if !overrides("--port") {
+        cmd.arg("--port").arg(cfg.port.to_string());
+    }
+    cmd.arg("-t").arg(threads.to_string());
     for arg in extra_args {
         cmd.arg(arg);
     }
@@ -220,4 +227,81 @@ pub async fn wait_for_ready(
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     bail!("llama-server did not become ready within {timeout_secs}s")
+}
+
+/// llama-server flags forwarded after `--` can move the bind address
+/// (`--host` / `--port`). Fold those overrides into a copy of the config so
+/// the "already running" probe, the readiness poll and the printed URL all
+/// point at the socket the server will actually listen on.
+pub fn effective_config(cfg: &Config, extra_args: &[String]) -> Config {
+    let mut host = cfg.host.clone();
+    let mut port = cfg.port;
+
+    let mut args = extra_args.iter();
+    while let Some(arg) = args.next() {
+        // llama.cpp accepts both `--port 4202` and `--port=4202`
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) => (f, Some(v.to_string())),
+            None => (arg.as_str(), None),
+        };
+        match flag {
+            "--host" => {
+                if let Some(v) = inline.or_else(|| args.next().cloned()) {
+                    host = v;
+                }
+            }
+            "--port" => {
+                if let Some(v) = inline.or_else(|| args.next().cloned()) {
+                    if let Ok(p) = v.parse::<u16>() {
+                        port = p;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Config {
+        server_bin: cfg.server_bin.clone(),
+        host,
+        port,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn no_overrides_keeps_config() {
+        let cfg = Config::default();
+        let eff = effective_config(&cfg, &args(&["-ngl", "99", "-c", "20000"]));
+        assert_eq!((eff.host.as_str(), eff.port), (cfg.host.as_str(), cfg.port));
+    }
+
+    #[test]
+    fn picks_up_host_and_port() {
+        let eff = effective_config(
+            &Config::default(),
+            &args(&["-ngl", "99", "--port", "4202", "--host", "0.0.0.0"]),
+        );
+        assert_eq!((eff.host.as_str(), eff.port), ("0.0.0.0", 4202));
+    }
+
+    #[test]
+    fn picks_up_inline_form_and_last_wins() {
+        let eff = effective_config(&Config::default(), &args(&["--port=4201", "--port=4202"]));
+        assert_eq!(eff.port, 4202);
+    }
+
+    #[test]
+    fn ignores_unparsable_port() {
+        let cfg = Config::default();
+        let eff = effective_config(&cfg, &args(&["--port", "nope"]));
+        assert_eq!(eff.port, cfg.port);
+    }
 }
