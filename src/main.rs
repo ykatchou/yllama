@@ -345,10 +345,10 @@ async fn main() -> Result<()> {
             commands::serve::run(&cfg, model.as_deref(), true, thinking, &extra_args).await?;
         }
         Commands::Stop => {
-            commands::stop::run()?;
+            commands::stop::run(&cfg)?;
         }
         Commands::Attach => {
-            commands::attach::run()?;
+            commands::attach::run(&cfg)?;
         }
         Commands::Sync => {
             commands::sync::run(&cfg).await?;

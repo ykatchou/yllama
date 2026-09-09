@@ -50,6 +50,56 @@ pub fn read_pid() -> Option<u32> {
         .and_then(|s| s.trim().parse().ok())
 }
 
+/// Is this PID a live process we're allowed to signal?
+pub fn pid_alive(pid: u32) -> bool {
+    // PID 0 means "my whole process group" to kill(2) — a corrupt PID file
+    // must never let us signal ourselves.
+    if pid == 0 {
+        return false;
+    }
+    // kill(pid, 0) — no signal sent, just the existence/permission check.
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+/// Ask the OS which process is listening on `port`. Covers the servers we
+/// lost track of: PID file deleted, `~/.yllama` wiped, a server started by
+/// hand, or a foreground `yllama start` killed without its Ctrl-C handler
+/// running.
+pub fn find_pid_by_port(port: u16) -> Option<u32> {
+    let out = std::process::Command::new("lsof")
+        .args(["-ti", &format!("tcp:{port}"), "-sTCP:LISTEN"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.trim().parse().ok())
+}
+
+/// Where a resolved PID came from — the caller words its output differently
+/// for a server it didn't start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PidSource {
+    PidFile,
+    Port(u16),
+}
+
+/// Find the running llama-server: the PID file when it still points at a live
+/// process, otherwise whatever is listening on the configured port. A stale
+/// PID file is removed on the way through so it stops shadowing the probe.
+pub fn resolve_pid(cfg: &Config) -> Option<(u32, PidSource)> {
+    match read_pid() {
+        Some(pid) if pid_alive(pid) => Some((pid, PidSource::PidFile)),
+        Some(_) => {
+            clear_pid();
+            find_pid_by_port(cfg.port).map(|pid| (pid, PidSource::Port(cfg.port)))
+        }
+        None => find_pid_by_port(cfg.port).map(|pid| (pid, PidSource::Port(cfg.port))),
+    }
+}
+
 pub fn write_pid(pid: u32) -> Result<()> {
     std::fs::create_dir_all(yllama_dir())?;
     std::fs::write(pid_path(), pid.to_string()).context("writing PID file")
@@ -180,22 +230,39 @@ pub fn wait_foreground(mut child: std::process::Child) -> Result<()> {
     Ok(())
 }
 
-pub fn kill_server() -> Result<()> {
-    match read_pid() {
-        None => bail!("No PID file found — is llama-server running? Start it with `yllama serve`."),
-        Some(pid) => {
-            let status = std::process::Command::new("kill")
-                .arg(pid.to_string())
-                .status()
-                .context("running kill")?;
-            if !status.success() {
-                bail!("Failed to kill PID {pid} — process may have already exited");
-            }
-            clear_pid();
-            println!("Stopped llama-server (PID {pid})");
-            Ok(())
-        }
+pub fn kill_server(cfg: &Config) -> Result<()> {
+    let Some((pid, source)) = resolve_pid(cfg) else {
+        bail!(
+            "No running llama-server found (no PID file, and nothing listening on {}:{}).\n\
+             Start one with `yllama serve`.",
+            cfg.host,
+            cfg.port
+        );
+    };
+    if let PidSource::Port(port) = source {
+        println!("No PID file — stopping the server listening on port {port} (PID {pid}).");
     }
+
+    // SIGTERM first so llama-server can shut down cleanly; escalate only if it
+    // is still around after a grace period.
+    if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } != 0 {
+        let err = std::io::Error::last_os_error();
+        clear_pid();
+        bail!("Failed to stop PID {pid}: {err}");
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pid_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if pid_alive(pid) {
+        eprintln!("llama-server (PID {pid}) ignored SIGTERM after 10s — sending SIGKILL.");
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
+
+    clear_pid();
+    println!("Stopped llama-server (PID {pid})");
+    Ok(())
 }
 
 /// Poll until the daemon's health endpoint responds, or bail early (with a
@@ -296,6 +363,19 @@ mod tests {
     fn picks_up_inline_form_and_last_wins() {
         let eff = effective_config(&Config::default(), &args(&["--port=4201", "--port=4202"]));
         assert_eq!(eff.port, 4202);
+    }
+
+    #[test]
+    fn pid_alive_tracks_this_process() {
+        assert!(pid_alive(std::process::id()));
+        // 0 means "this process group" to kill(2) — never treat it as a server.
+        assert!(!pid_alive(0));
+    }
+
+    #[test]
+    fn no_listener_on_unused_port() {
+        // Port 0 is never bound to a listening socket.
+        assert_eq!(find_pid_by_port(0), None);
     }
 
     #[test]

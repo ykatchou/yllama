@@ -23,8 +23,9 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 ### Server Management
 - `yllama serve [model] [-- <flags>]`: Start llama-server as a background daemon.
 - `yllama start [model] [-- <flags>]`: Start llama-server in the **foreground** (useful for debugging).
-- `yllama stop`: Stop the running llama-server.
+- `yllama stop`: Stop the running llama-server (SIGTERM, escalating to SIGKILL after 10s).
 - `yllama attach`: Attach to the running llama-server output.
+- Both resolve the server from `~/.yllama/llamacpp.pid`; if that file is missing or stale they fall back to whatever is listening on the configured port, so a server whose PID file was lost is still stoppable.
 
 ### Vibe Integration
 - `yllama vibe [folder] [-- <vibe-args>]`: Launch Vibe, auto-starting the server and syncing config.

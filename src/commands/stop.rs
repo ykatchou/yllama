@@ -1,7 +1,7 @@
 use anyhow::Result;
 
-use crate::llamacpp;
+use crate::{config::Config, llamacpp};
 
-pub fn run() -> Result<()> {
-    llamacpp::kill_server()
+pub fn run(cfg: &Config) -> Result<()> {
+    llamacpp::kill_server(cfg)
 }

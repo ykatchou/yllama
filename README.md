@@ -143,6 +143,8 @@ yllama start [model] [-- <flags>]   # foreground (debug-friendly)
 yllama serve [model] [-- <flags>]   # background daemon
 yllama stop                         # kill the running server
 yllama attach                       # tail the server log
+# stop/attach use ~/.yllama/llamacpp.pid, falling back to whoever
+# is listening on the configured port if that file is missing/stale
 ```
 
 Extra flags are forwarded verbatim to `llama-server` (`-ngl`, `-c`, `--temp`, etc.).
