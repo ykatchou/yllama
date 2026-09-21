@@ -9,6 +9,16 @@ use crate::deps;
 /// Inspect llama-server's log output for known failure patterns and return
 /// an actionable hint the user can act on immediately.
 pub fn diagnose_error(log: &str) -> Option<String> {
+    // An *empty* architecture means the GGUF has no metadata block at all —
+    // typically a ComfyUI/stable-diffusion export. No llama.cpp build can load
+    // it, so the "upgrade" advice below would send the user in circles.
+    if log.contains("unknown model architecture: ''") {
+        return Some(
+            "That GGUF carries no architecture metadata, so llama-server can't identify\nit as a model. Quants exported for ComfyUI / stable-diffusion.cpp look like this\n(image-generation models): tensors kept, metadata dropped.\n\nUpgrading llama.cpp will not help — it has no code path for these. Run it with\nstable-diffusion.cpp or ComfyUI, and `yllama models delete <name>` to drop it\nfrom the cache."
+                .to_string(),
+        );
+    }
+
     if log.contains("unknown model architecture") {
         let upgrade_cmd = if cfg!(target_os = "macos") {
             "brew upgrade llama.cpp"

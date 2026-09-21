@@ -167,6 +167,17 @@ pub async fn run(
         return Ok(());
     }
 
+    println!("Checking that llama.cpp can load this model...");
+    match gguf::architecture(&download_url).await {
+        Ok(arch) => {
+            if let Some(reason) = gguf::unsupported_reason(&arch) {
+                bail!("Refusing to register '{name}': {reason}");
+            }
+        }
+        // A probe that couldn't run is not evidence against the model.
+        Err(e) => eprintln!("Could not probe the model header ({e:#}) — continuing."),
+    }
+
     println!("Checking for MTP / speculative decoding support...");
     let mut mtp_builtin = gguf::has_builtin_mtp(&download_url).await.unwrap_or(false);
     let mut draft: Option<(String, String, String)> = None; // (url, filename, spec_type)
@@ -281,6 +292,18 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         Some(n) => n.to_string(),
         None => filename.trim_end_matches(".gguf").to_string(),
     };
+
+    // Checked before anything is copied or linked — a file llama-server can
+    // never load shouldn't cost the user a 7 GB copy first.
+    println!("Checking that llama.cpp can load this model...");
+    match gguf::architecture_local(&src) {
+        Ok(arch) => {
+            if let Some(reason) = gguf::unsupported_reason(&arch) {
+                bail!("Refusing to register '{name}': {reason}");
+            }
+        }
+        Err(e) => eprintln!("Could not read the model header ({e:#}) — continuing."),
+    }
 
     let mut entries = manifest::load()?;
     if manifest::find(&entries, &name).is_some() {

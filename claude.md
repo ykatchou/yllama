@@ -12,6 +12,10 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 - `yllama models add <path.gguf> [--link|--copy]`: Register a GGUF already on disk (`--link` symlinks it, the default; `--copy` duplicates it into `~/.yllama/models`).
 - `yllama models download <name>`: Download a registered model.
 - `yllama models list`: List all registered models.
+- `models add` refuses a GGUF with no `general.architecture` metadata: llama.cpp can't
+  load those at any version. Image-generation exports (ComfyUI / stable-diffusion.cpp
+  quants of Flux, Qwen-Image, SD) are the usual case — serve them with
+  stable-diffusion.cpp or ComfyUI instead.
 - `yllama models sync`: Reconcile the manifest — backfill MTP + vision (`mmproj`) detection for models registered before that support existed, and re-fetch any registered file missing from `~/.yllama/models`.
 - `yllama models delete <name>`: Remove a model from cache.
 
