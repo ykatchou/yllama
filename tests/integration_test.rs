@@ -57,7 +57,7 @@ mod manifest_tests {
 
     #[test]
     fn find_entry_by_name() {
-        let entries = vec![make_entry("gemma-Q4", true), make_entry("llama-Q5", false)];
+        let entries = [make_entry("gemma-Q4", true), make_entry("llama-Q5", false)];
         let found = entries.iter().find(|e| e["name"] == "llama-Q5");
         assert!(found.is_some());
         let not_found = entries.iter().find(|e| e["name"] == "unknown");
@@ -79,7 +79,7 @@ mod url_parsing_tests {
             .next()
             .unwrap_or(url)
             .split('/')
-            .last()
+            .next_back()
             .unwrap_or("")
     }
 
@@ -152,7 +152,7 @@ mod vibe_config_tests {
             }
             toml::Value::Boolean(b) => b.to_string(),
             toml::Value::Array(arr) => {
-                let items: Vec<String> = arr.iter().map(|x| dump(x)).collect();
+                let items: Vec<String> = arr.iter().map(dump).collect();
                 format!("[{}]", items.join(", "))
             }
             toml::Value::Table(t) => {

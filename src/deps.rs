@@ -55,70 +55,57 @@ fn llama_cpp_instructions() -> String {
 
 fn claude_code_instructions() -> String {
     if cfg!(target_os = "macos") {
-        format!(
-            "Claude Code:\n\
+        "Claude Code:\n\
              \n  npm install -g @anthropic-ai/claude-code\n\
              \n  or via Homebrew:\n  \n  brew install Anthropic/claude-code/claude-code\n\
              \n  Verify: `claude --version` should show the installed version."
-        )
+            .to_string()
     } else if cfg!(target_os = "linux") {
-        format!(
-            "Claude Code (Linux):\n\
+        "Claude Code (Linux):\n\
              \n  npm install -g @anthropic-ai/claude-code\n\
              \n  Ensure ~/.npm-global/bin (or your npm prefix) is on your PATH:\n  \n  export PATH=\"$(npm config get prefix)/bin:$PATH\"\n\
-             \n  Verify: `claude --version` should show the installed version."
-        )
+             \n  Verify: `claude --version` should show the installed version.".to_string()
     } else {
-        format!(
-            "Claude Code:\n  \n  npm install -g @anthropic-ai/claude-code\n\
+        "Claude Code:\n  \n  npm install -g @anthropic-ai/claude-code\n\
              \n  Verify: `claude --version` should show the installed version."
-        )
+            .to_string()
     }
 }
 
 fn vibe_instructions() -> String {
     if cfg!(target_os = "macos") {
-        format!(
-            "Vibe:\n\
+        "Vibe:\n\
              \n  Vibe is a macOS-native app. Install it from the Mac App Store or the official website.\n\
              \n  After installation, ensure the app is launched at least once so its binary is registered.\n\
-             \n  If using a symlink or custom path, make sure the binary is accessible:\n  \n  ln -s \"/Applications/Vibe.app/Contents/MacOS/Vibe\" ~/.local/bin/vibe"
-        )
+             \n  If using a symlink or custom path, make sure the binary is accessible:\n  \n  ln -s \"/Applications/Vibe.app/Contents/MacOS/Vibe\" ~/.local/bin/vibe".to_string()
     } else {
-        format!(
-            "Vibe:\n  \n  Install Vibe from the official website and ensure its binary is on your PATH.\n\
-             \n  If using a custom install path, create a symlink:\n  \n  ln -s /path/to/vibe ~/.local/bin/vibe"
-        )
+        "Vibe:\n  \n  Install Vibe from the official website and ensure its binary is on your PATH.\n\
+             \n  If using a custom install path, create a symlink:\n  \n  ln -s /path/to/vibe ~/.local/bin/vibe".to_string()
     }
 }
 
 fn pi_instructions() -> String {
     if cfg!(target_os = "macos") {
-        format!(
-            "pi:\n  \n  brew install @earendil-works/pi-coding-agent\n\
+        "pi:\n  \n  brew install @earendil-works/pi-coding-agent\n\
              \n  or via npm:\n  \n  npm install -g @earendil-works/pi-coding-agent\n\
              \n  Verify: `pi --help` should display usage info."
-        )
+            .to_string()
     } else {
-        format!(
-            "pi:\n  \n  npm install -g @earendil-works/pi-coding-agent\n\
+        "pi:\n  \n  npm install -g @earendil-works/pi-coding-agent\n\
              \n  Verify: `pi --help` should display usage info."
-        )
+            .to_string()
     }
 }
 
 fn hermes_instructions() -> String {
     if cfg!(target_os = "macos") {
-        format!(
-            "Hermes Agent:\n  \n  pip install hermes-agent\n\
+        "Hermes Agent:\n  \n  pip install hermes-agent\n\
              \n  or via git:\n  \n  git clone https://github.com/NousResearch/Hermes-Edge-CLI && cd Hermes-Edge-CLI && pip install -e .\n\
-             \n  Verify: `hermes --help` should display usage info."
-        )
+             \n  Verify: `hermes --help` should display usage info.".to_string()
     } else {
-        format!(
-            "Hermes Agent:\n  \n  pip install hermes-agent\n\
+        "Hermes Agent:\n  \n  pip install hermes-agent\n\
              \n  Verify: `hermes --help` should display usage info."
-        )
+            .to_string()
     }
 }
 

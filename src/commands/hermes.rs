@@ -104,13 +104,8 @@ fn update_hermes_config(current: &str, base_url: &str, model_name: &str) -> Stri
             else if line.starts_with("  provider:") {
                 lines.push("  provider: custom".to_string());
             }
-            // Check if we've left the model section (next top-level key, not indented)
-            else if !line.starts_with(' ') {
-                in_model_section = false;
-                lines.push(line.to_string());
-            }
-            // Skip leading whitespace on blank lines within model section
-            else if line.trim().is_empty() {
+            // A top-level key (not indented) or a blank line ends the model section
+            else if !line.starts_with(' ') || line.trim().is_empty() {
                 in_model_section = false;
                 lines.push(line.to_string());
             } else {

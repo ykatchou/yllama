@@ -99,10 +99,9 @@ pub fn spawn_daemon(
 
     // Check that the binary exists before trying to spawn
     deps::check_binary(&cfg.server_bin).with_context(|| {
-        format!(
-            "llama-server binary not found. \
+        "llama-server binary not found. \
              yllama serve only requires llama.cpp — integrations (vibe, claude) need more."
-        )
+            .to_string()
     })?;
 
     let mut cmd = base_cmd(cfg, model_path, extra_args);
@@ -175,10 +174,9 @@ pub fn spawn_foreground(
 
     // Check that the binary exists before trying to spawn
     deps::check_binary(&cfg.server_bin).with_context(|| {
-        format!(
-            "llama-server binary not found. \
+        "llama-server binary not found. \
              yllama start only requires llama.cpp — integrations (vibe, claude) need more."
-        )
+            .to_string()
     })?;
 
     let child = base_cmd(cfg, model_path, extra_args)

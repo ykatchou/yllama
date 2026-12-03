@@ -63,7 +63,7 @@ pub async fn pick_gguf_url(model_id: &str) -> Result<String> {
         } else {
             // Fall back to a keyword search on HF
             println!("No GGUF files found. Searching Hugging Face for GGUF variants…");
-            let model_name = model_id.split('/').last().unwrap_or(model_id);
+            let model_name = model_id.split('/').next_back().unwrap_or(model_id);
             let candidates = search_models(&format!("{} GGUF", model_name)).await?;
             let gguf_candidates: Vec<HfModel> = candidates
                 .into_iter()

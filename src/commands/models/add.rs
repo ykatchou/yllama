@@ -137,7 +137,7 @@ pub async fn run(
         .next()
         .unwrap_or(&download_url)
         .split('/')
-        .last()
+        .next_back()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow::anyhow!("Cannot derive filename from URL: {download_url}"))?
         .to_string();
@@ -522,7 +522,7 @@ mod tests {
             .next()
             .unwrap_or(url)
             .split('/')
-            .last()
+            .next_back()
             .unwrap_or("")
     }
 

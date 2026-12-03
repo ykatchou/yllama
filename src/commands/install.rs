@@ -29,7 +29,7 @@ pub fn run(bin_dir: Option<PathBuf>) -> Result<()> {
 
     // Hint if the target dir isn't on PATH
     if let Ok(path_var) = std::env::var("PATH") {
-        let on_path = path_var.split(':').any(|p| PathBuf::from(p) == target_dir);
+        let on_path = path_var.split(':').any(|p| *p == target_dir);
         if !on_path {
             println!();
             println!(
