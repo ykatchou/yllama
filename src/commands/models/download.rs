@@ -16,14 +16,13 @@ pub async fn run(name: &str) -> Result<()> {
 
     let dest = manifest::model_path(&entry);
     if let Some(source) = &entry.local_source {
-        println!("Model '{name}' was registered from a local file ({source}) — nothing to download.");
+        println!(
+            "Model '{name}' was registered from a local file ({source}) — nothing to download."
+        );
         return Ok(());
     }
     if entry.downloaded && dest.exists() {
-        println!(
-            "Model '{name}' is already downloaded at {}",
-            dest.display()
-        );
+        println!("Model '{name}' is already downloaded at {}", dest.display());
     } else {
         let size =
             download_with_resume(&entry.hf_url, &dest, &entry.name, entry.size_bytes).await?;

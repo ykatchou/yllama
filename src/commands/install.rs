@@ -2,7 +2,8 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 
 pub fn run(bin_dir: Option<PathBuf>) -> Result<()> {
-    let current_exe = std::env::current_exe().context("cannot determine current executable path")?;
+    let current_exe =
+        std::env::current_exe().context("cannot determine current executable path")?;
 
     let target_dir = bin_dir.unwrap_or_else(|| {
         dirs::home_dir()
@@ -28,9 +29,7 @@ pub fn run(bin_dir: Option<PathBuf>) -> Result<()> {
 
     // Hint if the target dir isn't on PATH
     if let Ok(path_var) = std::env::var("PATH") {
-        let on_path = path_var
-            .split(':')
-            .any(|p| PathBuf::from(p) == target_dir);
+        let on_path = path_var.split(':').any(|p| PathBuf::from(p) == target_dir);
         if !on_path {
             println!();
             println!(

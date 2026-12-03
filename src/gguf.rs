@@ -118,8 +118,7 @@ pub fn has_builtin_mtp_local(path: &std::path::Path) -> Result<bool> {
 fn read_head(path: &std::path::Path) -> Result<Vec<u8>> {
     use std::io::Read;
 
-    let file = std::fs::File::open(path)
-        .with_context(|| format!("opening {}", path.display()))?;
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut buf = Vec::new();
     file.take(RANGE_BYTES)
         .read_to_end(&mut buf)
@@ -416,12 +415,18 @@ mod tests {
         let mut buf = Vec::new();
         header_with_tensors(&mut buf, 3, 0);
         write_tensor(&mut buf, "img_in.weight", &[64, 4096]);
-        write_tensor(&mut buf, "time_text_embed.timestep_embedder.linear_1.weight", &[256, 4096]);
+        write_tensor(
+            &mut buf,
+            "time_text_embed.timestep_embedder.linear_1.weight",
+            &[256, 4096],
+        );
         write_tensor(&mut buf, "transformer_blocks.0.attn.norm_q.weight", &[128]);
 
         let arch = scan_for_arch(&buf);
         assert_eq!(arch, Arch::Missing { diffusion: true });
-        assert!(unsupported_reason(&arch).unwrap().contains("image-generation"));
+        assert!(unsupported_reason(&arch)
+            .unwrap()
+            .contains("image-generation"));
     }
 
     #[test]

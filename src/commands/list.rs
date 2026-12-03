@@ -25,7 +25,12 @@ pub async fn print_table(all: &[instances::Instance]) {
             format!("{} *", i.model)
         }
     };
-    let model_w = all.iter().map(|i| model_cell(i).len()).max().unwrap_or(5).max(5);
+    let model_w = all
+        .iter()
+        .map(|i| model_cell(i).len())
+        .max()
+        .unwrap_or(5)
+        .max(5);
 
     println!(
         "{:<6}  {:<model_w$}  {:<11}  {:<7}  {:<7}  URL",

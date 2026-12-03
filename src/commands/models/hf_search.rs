@@ -1,7 +1,7 @@
 use anyhow::{bail, Result};
-use serde::Deserialize;
-use reqwest::Client;
 use dialoguer::{theme::ColorfulTheme, Select};
+use reqwest::Client;
+use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub struct HfModel {
@@ -96,7 +96,11 @@ pub async fn pick_gguf_url(model_id: &str) -> Result<String> {
         let prompt = if model_id == resolved_id {
             format!("Select a GGUF file from '{}'", resolved_id)
         } else {
-            format!("Select a GGUF file from '{}' ({} variants found)", resolved_id, gguf_files.len())
+            format!(
+                "Select a GGUF file from '{}' ({} variants found)",
+                resolved_id,
+                gguf_files.len()
+            )
         };
         let sel = Select::with_theme(&ColorfulTheme::default())
             .with_prompt(prompt)

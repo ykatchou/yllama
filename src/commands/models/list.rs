@@ -9,7 +9,12 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
 
-    let name_w = entries.iter().map(|e| e.name.len()).max().unwrap_or(4).max(4);
+    let name_w = entries
+        .iter()
+        .map(|e| e.name.len())
+        .max()
+        .unwrap_or(4)
+        .max(4);
     let status_w = 14usize;
     let size_w = 10usize;
     let default_w = 9usize; // "*default" or " " padding

@@ -4,7 +4,6 @@
 /// URL parsing, config generation) without hitting the network or spawning
 /// real processes.  Tests that require a live llama-server are marked
 /// `#[ignore]` and can be run explicitly with `cargo test -- --ignored`.
-
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -42,20 +41,15 @@ mod manifest_tests {
     fn round_trip_empty() {
         let entries: Vec<serde_json::Value> = vec![];
         let serialized = serde_json::to_string_pretty(&entries).unwrap();
-        let deserialized: Vec<serde_json::Value> =
-            serde_json::from_str(&serialized).unwrap();
+        let deserialized: Vec<serde_json::Value> = serde_json::from_str(&serialized).unwrap();
         assert!(deserialized.is_empty());
     }
 
     #[test]
     fn round_trip_with_entries() {
-        let entries = vec![
-            make_entry("gemma-Q4", true),
-            make_entry("llama-Q5", false),
-        ];
+        let entries = vec![make_entry("gemma-Q4", true), make_entry("llama-Q5", false)];
         let serialized = serde_json::to_string_pretty(&entries).unwrap();
-        let deserialized: Vec<serde_json::Value> =
-            serde_json::from_str(&serialized).unwrap();
+        let deserialized: Vec<serde_json::Value> = serde_json::from_str(&serialized).unwrap();
         assert_eq!(deserialized.len(), 2);
         assert_eq!(deserialized[0]["name"], "gemma-Q4");
         assert_eq!(deserialized[1]["downloaded"], false);
@@ -63,10 +57,7 @@ mod manifest_tests {
 
     #[test]
     fn find_entry_by_name() {
-        let entries = vec![
-            make_entry("gemma-Q4", true),
-            make_entry("llama-Q5", false),
-        ];
+        let entries = vec![make_entry("gemma-Q4", true), make_entry("llama-Q5", false)];
         let found = entries.iter().find(|e| e["name"] == "llama-Q5");
         assert!(found.is_some());
         let not_found = entries.iter().find(|e| e["name"] == "unknown");
@@ -153,7 +144,11 @@ mod vibe_config_tests {
             toml::Value::Integer(n) => n.to_string(),
             toml::Value::Float(f) => {
                 let s = format!("{f}");
-                if s.contains('.') { s } else { format!("{s}.0") }
+                if s.contains('.') {
+                    s
+                } else {
+                    format!("{s}.0")
+                }
             }
             toml::Value::Boolean(b) => b.to_string(),
             toml::Value::Array(arr) => {
@@ -353,10 +348,7 @@ mod litellm_tests {
 
     #[test]
     fn generates_model_list() {
-        let cfg = build_litellm_config(
-            "http://localhost:8080",
-            &["gemma-4-26B", "llama-3.2-3B"],
-        );
+        let cfg = build_litellm_config("http://localhost:8080", &["gemma-4-26B", "llama-3.2-3B"]);
         assert!(cfg.contains("model_list:"));
         assert!(cfg.contains("model_name: gemma-4-26B"));
         assert!(cfg.contains("model_name: llama-3.2-3B"));

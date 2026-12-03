@@ -352,7 +352,10 @@ mod tests {
                    4001    00:10 grep llama-server\n\
                    4002    00:10 /usr/bin/llama-server-helper x\n";
         let procs = parse_ps(ps, "llama-server");
-        assert_eq!(procs.iter().map(|p| p.pid).collect::<Vec<_>>(), [3835, 4000]);
+        assert_eq!(
+            procs.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            [3835, 4000]
+        );
         assert_eq!(procs[0].args, ["-m", "/m/a.gguf", "--port", "4201"]);
         assert_eq!(procs[0].uptime_secs, Some(13 * 3600 + 56 * 60 + 28));
         // A configured absolute path matches on the binary name.
@@ -371,7 +374,11 @@ mod tests {
 
     #[test]
     fn select_by_port_pid_and_name() {
-        let all = [inst(4200, 10, "qwen"), inst(4201, 11, "gemma"), inst(4202, 12, "gemma")];
+        let all = [
+            inst(4200, 10, "qwen"),
+            inst(4201, 11, "gemma"),
+            inst(4202, 12, "gemma"),
+        ];
         assert_eq!(select(&all, Some("4201")).unwrap().port, 4201);
         assert_eq!(select(&all, Some("10")).unwrap().port, 4200);
         assert_eq!(select(&all, Some("qwen")).unwrap().port, 4200);

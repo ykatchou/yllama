@@ -2,10 +2,10 @@ use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::commands::models::download;
+use crate::commands::models::hf_search;
 use crate::gguf;
 use crate::manifest::{self, ModelEntry};
-use crate::commands::models::hf_search;
-use crate::commands::models::download;
 use dialoguer::{theme::ColorfulTheme, Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 
@@ -86,9 +86,9 @@ pub async fn run(
         (Some(path), mode) => {
             return add_local(&path, name_override, mode.unwrap_or(LocalMode::Link)).await
         }
-        (None, Some(_)) => bail!(
-            "--copy / --link expect a path to an existing .gguf file (got: {input})"
-        ),
+        (None, Some(_)) => {
+            bail!("--copy / --link expect a path to an existing .gguf file (got: {input})")
+        }
         (None, None) => {}
     }
 
@@ -222,10 +222,8 @@ pub async fn run(
         }
     }
 
-    let (draft_url, draft_filename, draft_spec_type) = draft.map_or(
-        (None, None, None),
-        |(u, f, t)| (Some(u), Some(f), Some(t)),
-    );
+    let (draft_url, draft_filename, draft_spec_type) =
+        draft.map_or((None, None, None), |(u, f, t)| (Some(u), Some(f), Some(t)));
 
     println!("Checking for vision / multimodal support...");
     let mmproj = match &repo_id {
@@ -241,8 +239,7 @@ pub async fn run(
         ),
         None => println!("Vision: text-only model (no mmproj projector in the repo)."),
     }
-    let (mmproj_url, mmproj_filename) =
-        mmproj.map_or((None, None), |(u, f)| (Some(u), Some(f)));
+    let (mmproj_url, mmproj_filename) = mmproj.map_or((None, None), |(u, f)| (Some(u), Some(f)));
 
     entries.push(ModelEntry {
         name: name.clone(),
@@ -368,8 +365,10 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
                 Err(e) => {
                     // The main model is already registered and usable text-only;
                     // a projector that can't be linked shouldn't undo that.
-                    eprintln!("Vision: could not register the projector ({e:#}) — \
-                               continuing text-only.");
+                    eprintln!(
+                        "Vision: could not register the projector ({e:#}) — \
+                               continuing text-only."
+                    );
                     None
                 }
             }
@@ -477,8 +476,11 @@ async fn copy_into_models_dir(src: &Path, dest: &Path, size: u64) -> Result<()> 
     if let Err(e) = result {
         pb.finish_and_clear();
         let _ = std::fs::remove_file(dest);
-        return Err(anyhow::Error::new(e)
-            .context(format!("copying {} to {}", src.display(), dest.display())));
+        return Err(anyhow::Error::new(e).context(format!(
+            "copying {} to {}",
+            src.display(),
+            dest.display()
+        )));
     }
 
     pb.finish_with_message(format!("Copied to {}", dest.display()));

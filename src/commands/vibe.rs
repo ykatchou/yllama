@@ -38,7 +38,11 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     crate::commands::sync::run(cfg).await?;
 
     // Launch vibe with env vars pointing to local llama.cpp
-    println!("Launching Vibe in {} with model '{}'", folder.display(), model_name);
+    println!(
+        "Launching Vibe in {} with model '{}'",
+        folder.display(),
+        model_name
+    );
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new("vibe")
         .current_dir(&folder)

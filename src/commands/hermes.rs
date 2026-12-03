@@ -45,7 +45,8 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     println!("Configuring Hermes to use local llama.cpp at {base_url}/v1 ...");
 
     let hermes_config = if hermes_dir.exists() {
-        std::fs::read_to_string(&hermes_dir).with_context(|| format!("reading {}", hermes_dir.display()))?
+        std::fs::read_to_string(&hermes_dir)
+            .with_context(|| format!("reading {}", hermes_dir.display()))?
     } else {
         String::new()
     };
@@ -57,7 +58,11 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
         .with_context(|| format!("writing {}", hermes_dir.display()))?;
 
     // Launch hermes chat with env vars pointing to local llama.cpp
-    println!("Launching Hermes in {} with model '{}'", folder.display(), model_name);
+    println!(
+        "Launching Hermes in {} with model '{}'",
+        folder.display(),
+        model_name
+    );
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new("hermes")
         .current_dir(&folder)
@@ -76,7 +81,11 @@ fn update_hermes_config(current: &str, base_url: &str, model_name: &str) -> Stri
 
     for line in current.lines() {
         // Detect model: section (top-level)
-        if line.starts_with("model:") && !line.contains("base_url") && !line.contains("default") && !line.contains("provider") {
+        if line.starts_with("model:")
+            && !line.contains("base_url")
+            && !line.contains("default")
+            && !line.contains("provider")
+        {
             in_model_section = true;
             lines.push(line.to_string());
             continue;

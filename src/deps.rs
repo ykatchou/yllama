@@ -43,11 +43,7 @@ fn llama_cpp_instructions() -> String {
              sudo mv target/release/llama-server /usr/local/bin/",
         )
     } else {
-        (
-            "your OS",
-            "install llama.cpp",
-            "",
-        )
+        ("your OS", "install llama.cpp", "")
     };
 
     format!(

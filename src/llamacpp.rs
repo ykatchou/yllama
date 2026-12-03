@@ -93,9 +93,9 @@ pub fn spawn_daemon(
     model_path: &Path,
     extra_args: &[String],
 ) -> Result<std::process::Child> {
+    use std::fs::OpenOptions;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
-    use std::fs::OpenOptions;
 
     // Check that the binary exists before trying to spawn
     deps::check_binary(&cfg.server_bin).with_context(|| {
@@ -130,7 +130,14 @@ pub fn spawn_daemon(
     let child = cmd
         .spawn()
         .with_context(|| format!("launching {}", cfg.server_bin))?;
-    instances::register(&record(cfg, model_name, model_path, extra_args, child.id(), Some(log)))?;
+    instances::register(&record(
+        cfg,
+        model_name,
+        model_path,
+        extra_args,
+        child.id(),
+        Some(log),
+    ))?;
     Ok(child)
 }
 
@@ -178,7 +185,14 @@ pub fn spawn_foreground(
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("launching {}", cfg.server_bin))?;
-    instances::register(&record(cfg, model_name, model_path, extra_args, child.id(), None))?;
+    instances::register(&record(
+        cfg,
+        model_name,
+        model_path,
+        extra_args,
+        child.id(),
+        None,
+    ))?;
     Ok(child)
 }
 

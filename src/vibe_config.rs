@@ -103,8 +103,7 @@ pub fn sync_with_models(
 
     let new_content = rebuild(&config, base_url, models, manifest_entries);
     std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, &new_content)
-        .with_context(|| format!("writing {}", path.display()))
+    std::fs::write(&path, &new_content).with_context(|| format!("writing {}", path.display()))
 }
 
 // --- serialization helpers ---------------------------------------------------
@@ -118,7 +117,11 @@ pub fn dump_toml_value(val: &toml::Value) -> String {
         toml::Value::Integer(n) => n.to_string(),
         toml::Value::Float(f) => {
             let s = format!("{f}");
-            if s.contains('.') { s } else { format!("{s}.0") }
+            if s.contains('.') {
+                s
+            } else {
+                format!("{s}.0")
+            }
         }
         toml::Value::Boolean(b) => b.to_string(),
         toml::Value::Datetime(dt) => dt.to_string(),
@@ -168,7 +171,10 @@ fn rebuild(
             }
             entry.1 = toml::Value::String(live_id);
         } else {
-            top_keys.insert(0, ("active_model".to_string(), toml::Value::String(live_id)));
+            top_keys.insert(
+                0,
+                ("active_model".to_string(), toml::Value::String(live_id)),
+            );
         }
     }
 
@@ -261,10 +267,7 @@ fn rebuild(
         })
         .collect();
 
-    for m in existing_models
-        .into_iter()
-        .chain(new_models.iter())
-    {
+    for m in existing_models.into_iter().chain(new_models.iter()) {
         lines.push("[[models]]".into());
         if let toml::Value::Table(t) = m {
             for (k, v) in t {

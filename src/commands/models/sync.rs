@@ -151,9 +151,7 @@ async fn check_mtp(
         };
         match draft {
             Some((draft_url, draft_filename, spec_type)) => {
-                println!(
-                    "  Speculative decoding: found drafter '{draft_filename}' ({spec_type})."
-                );
+                println!("  Speculative decoding: found drafter '{draft_filename}' ({spec_type}).");
                 let fetch_it = Confirm::with_theme(&ColorfulTheme::default())
                     .with_prompt(format!("Download the drafter for '{name}'?"))
                     .default(true)
@@ -190,7 +188,10 @@ async fn check_vision(
         if mmproj.exists() {
             entries[i].mmproj_downloaded = true;
             entries[i].vision_checked = true;
-            println!("  Vision: projector already present at {}.", mmproj.display());
+            println!(
+                "  Vision: projector already present at {}.",
+                mmproj.display()
+            );
             return Ok(());
         }
     }
@@ -248,7 +249,10 @@ fn link_local_mmproj(src: &Path) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("Cannot derive a filename from {}", src.display()))?;
     let dest = manifest::models_dir().join(&filename);
     if dest.exists() {
-        println!("  Vision: projector already in place at {}.", dest.display());
+        println!(
+            "  Vision: projector already in place at {}.",
+            dest.display()
+        );
         return Ok(filename);
     }
     std::fs::create_dir_all(manifest::models_dir())?;

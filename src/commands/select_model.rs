@@ -28,9 +28,9 @@ pub fn select_model(entries: &[ModelEntry]) -> Result<(ModelEntry, Option<String
         _ => {
             // Check for an explicitly set default that is also downloaded
             let active_default = entries.iter().find_map(|e| {
-                e.default_model.as_deref().filter(|name| {
-                    downloaded.iter().any(|d| d.name == *name)
-                })
+                e.default_model
+                    .as_deref()
+                    .filter(|name| downloaded.iter().any(|d| d.name == *name))
             });
 
             // If a default is already set, use it silently — no picker needed

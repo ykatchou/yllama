@@ -82,8 +82,8 @@ pub fn load() -> Result<Vec<ModelEntry>> {
     if !path.exists() {
         return Ok(vec![]);
     }
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_str(&text).context("parsing manifest.json")
 }
 
@@ -132,12 +132,17 @@ pub fn vision_ready(entry: &ModelEntry) -> bool {
 pub fn find_active_model(entries: &[ModelEntry]) -> Option<&ModelEntry> {
     // Check for an explicitly marked default
     if let Some(default_name) = entries.iter().find_map(|e| e.default_model.as_deref()) {
-        if let Some(e) = entries.iter().find(|e| e.name == default_name && e.downloaded) {
+        if let Some(e) = entries
+            .iter()
+            .find(|e| e.name == default_name && e.downloaded)
+        {
             return Some(e);
         }
     }
     // Fallback: first downloaded
-    entries.iter().find(|e| e.downloaded && model_path(e).exists())
+    entries
+        .iter()
+        .find(|e| e.downloaded && model_path(e).exists())
 }
 
 /// Resolve the currently running model name from the server's `/v1/models` response.
@@ -149,9 +154,7 @@ pub fn resolve_running_model_name(
     // Try to match a live model ID against manifest entries
     for live_id in live_model_ids {
         if let Some(entry) = entries.iter().find(|e| {
-            e.name == *live_id
-                || e.filename.contains(live_id)
-                || live_id.contains(&e.name)
+            e.name == *live_id || e.filename.contains(live_id) || live_id.contains(&e.name)
         }) {
             return Some(entry.name.clone());
         }

@@ -1,6 +1,8 @@
 use anyhow::{bail, Result};
 
-use crate::{config::Config, commands::select_model, instances, llamacpp, manifest, ReasoningLevel};
+use crate::{
+    commands::select_model, config::Config, instances, llamacpp, manifest, ReasoningLevel,
+};
 
 /// Is a server already bound to `cfg`'s port? Checks the process table as
 /// well as `/health`, so a server still loading its model (503) counts too.
@@ -186,16 +188,17 @@ pub async fn run(
         });
         let child = llamacpp::spawn_foreground(cfg, &entry.name, &model_path, &all_extra)?;
         let pid = child.id();
-        println!(
-            "llama-server running in foreground (PID {pid}) — press Ctrl-C to stop"
-        );
+        println!("llama-server running in foreground (PID {pid}) — press Ctrl-C to stop");
         let res = llamacpp::wait_foreground(child);
         instances::unregister(port);
         res?;
     } else {
         let mut child = llamacpp::spawn_daemon(cfg, &entry.name, &model_path, &all_extra)?;
         let pid = child.id();
-        print!("llama-server '{}' started on port {} (PID {pid}), waiting for ready...", entry.name, cfg.port);
+        print!(
+            "llama-server '{}' started on port {} (PID {pid}), waiting for ready...",
+            entry.name, cfg.port
+        );
         use std::io::Write;
         let _ = std::io::stdout().flush();
         llamacpp::wait_for_ready(cfg, 60, &mut child).await?;

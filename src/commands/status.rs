@@ -14,14 +14,11 @@ pub async fn run(cfg: &Config, target: Option<&str>) -> Result<()> {
 
     let client = instances::http_client();
     let health = instances::health(&client, inst).await;
-    let props: Option<serde_json::Value> = match client
-        .get(format!("{}/props", inst.url()))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => r.json().await.ok(),
-        _ => None,
-    };
+    let props: Option<serde_json::Value> =
+        match client.get(format!("{}/props", inst.url())).send().await {
+            Ok(r) if r.status().is_success() => r.json().await.ok(),
+            _ => None,
+        };
 
     let row = |k: &str, v: &str| println!("{:<9} {v}", format!("{k}:"));
     row("Model", &inst.model);
@@ -34,7 +31,10 @@ pub async fn run(cfg: &Config, target: Option<&str>) -> Result<()> {
     if let Some(p) = &props {
         if let Some(ctx) = p["default_generation_settings"]["n_ctx"].as_u64() {
             let slots = p["total_slots"].as_u64().unwrap_or(1);
-            row("Context", &format!("{ctx} ({slots} slot{})", if slots == 1 { "" } else { "s" }));
+            row(
+                "Context",
+                &format!("{ctx} ({slots} slot{})", if slots == 1 { "" } else { "s" }),
+            );
         }
         if let Some(v) = p["modalities"]["vision"].as_bool() {
             row("Vision", if v { "yes" } else { "no" });

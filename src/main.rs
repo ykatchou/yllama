@@ -368,10 +368,21 @@ async fn main() -> Result<()> {
     let cfg = config::load()?;
 
     match cli.command {
-        Commands::Serve { model, port, thinking, extra_args } => {
-            commands::serve::run(&cfg, model.as_deref(), port, false, thinking, &extra_args).await?;
+        Commands::Serve {
+            model,
+            port,
+            thinking,
+            extra_args,
+        } => {
+            commands::serve::run(&cfg, model.as_deref(), port, false, thinking, &extra_args)
+                .await?;
         }
-        Commands::Start { model, port, thinking, extra_args } => {
+        Commands::Start {
+            model,
+            port,
+            thinking,
+            extra_args,
+        } => {
             commands::serve::run(&cfg, model.as_deref(), port, true, thinking, &extra_args).await?;
         }
         Commands::List => {
@@ -411,7 +422,13 @@ async fn main() -> Result<()> {
             ModelsSubcommand::List => {
                 commands::models::list::run()?;
             }
-            ModelsSubcommand::Add { url, name, download, copy, link } => {
+            ModelsSubcommand::Add {
+                url,
+                name,
+                download,
+                copy,
+                link,
+            } => {
                 let local_mode = commands::models::add::LocalMode::from_flags(copy, link)?;
                 commands::models::add::run(&url, name.as_deref(), download, local_mode).await?;
             }

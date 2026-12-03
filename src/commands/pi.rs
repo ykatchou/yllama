@@ -69,7 +69,10 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
         .arg("--model")
         .arg(&model_name)
         .args(extra_args)
-        .env("PI_CODING_AGENT_DIR", tmp_dir.join("agent").to_str().unwrap())
+        .env(
+            "PI_CODING_AGENT_DIR",
+            tmp_dir.join("agent").to_str().unwrap(),
+        )
         .env("ANTHROPIC_AUTH_TOKEN", "local")
         .stderr(std::process::Stdio::piped())
         .spawn()?;
@@ -78,9 +81,7 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     let stderr = BufReader::new(child.stderr.take().unwrap());
     for line in stderr.lines() {
         let line = line?;
-        if !line.contains("not found for provider")
-            && !line.contains("Using custom model id")
-        {
+        if !line.contains("not found for provider") && !line.contains("Using custom model id") {
             println!("{}", line);
         }
     }

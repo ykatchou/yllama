@@ -28,7 +28,9 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
 
     // Get the model name for the --model flag
     let entries = manifest::load()?;
-    let models = vibe_config::fetch_models(&base_url).await.unwrap_or_default();
+    let models = vibe_config::fetch_models(&base_url)
+        .await
+        .unwrap_or_default();
     let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
     let model_name = manifest::resolve_running_model_name(&ids, &entries)
         .context("no model found on running server")?;
@@ -38,7 +40,11 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     crate::commands::sync::run(cfg).await?;
 
     // Launch claude with env vars pointing to local llama.cpp
-    println!("Launching Claude Code in {} with model '{}'", folder.display(), model_name);
+    println!(
+        "Launching Claude Code in {} with model '{}'",
+        folder.display(),
+        model_name
+    );
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new("claude")
         .current_dir(&folder)

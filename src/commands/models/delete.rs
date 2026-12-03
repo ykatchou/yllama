@@ -34,9 +34,10 @@ pub fn run(name: &str) -> Result<()> {
     // last entry using it goes away.
     if let Some(mmproj_path) = manifest::mmproj_path(&entries[pos]) {
         let mmproj_filename = entries[pos].mmproj_filename.clone();
-        let shared = entries.iter().enumerate().any(|(i, e)| {
-            i != pos && e.mmproj_filename == mmproj_filename
-        });
+        let shared = entries
+            .iter()
+            .enumerate()
+            .any(|(i, e)| i != pos && e.mmproj_filename == mmproj_filename);
         if shared {
             println!(
                 "Kept {} — another registered model uses the same projector.",
