@@ -1,33 +1,65 @@
 use anyhow::{bail, Result};
 
-use crate::{config::Config, commands::select_model, llamacpp, manifest, ReasoningLevel};
+use crate::{config::Config, commands::select_model, instances, llamacpp, manifest, ReasoningLevel};
+
+/// Is a server already bound to `cfg`'s port? Checks the process table as
+/// well as `/health`, so a server still loading its model (503) counts too.
+async fn already_running(cfg: &Config) -> Option<String> {
+    if let Some(inst) = instances::on_port(cfg, cfg.port) {
+        return Some(inst.model);
+    }
+    llamacpp::is_running(cfg).await.then(|| "?".to_string())
+}
+
+/// First port above `from` that no known llama-server is using.
+fn next_free_port(cfg: &Config, from: u16) -> u16 {
+    let used: Vec<u16> = instances::discover(cfg).iter().map(|i| i.port).collect();
+    (from.saturating_add(1)..u16::MAX)
+        .find(|p| !used.contains(p))
+        .unwrap_or(from)
+}
+
+fn report_already_running(cfg: &Config, running: &str, wanted: Option<&str>) {
+    let what = if running == "?" {
+        "llama-server".to_string()
+    } else {
+        format!("'{running}'")
+    };
+    println!("{what} is already running on {}:{}", cfg.host, cfg.port);
+    if let Some(wanted) = wanted.filter(|w| *w != running) {
+        println!(
+            "To serve '{wanted}' alongside it, pick another port: \
+             `yllama serve {wanted} --port {}`",
+            next_free_port(cfg, cfg.port)
+        );
+    }
+}
 
 pub async fn run(
     cfg: &Config,
     model_name: Option<&str>,
+    port: Option<u16>,
     foreground: bool,
     thinking: ReasoningLevel,
     cli_extra_args: &[String],
 ) -> Result<()> {
-    if foreground {
-        // Set up signal handler so PID file is cleaned on Ctrl-C
-        let pid_cleanup = llamacpp::pid_path();
-        let _ = ctrlc::set_handler(move || {
-            let _ = std::fs::remove_file(&pid_cleanup);
-            std::process::exit(0);
-        });
-    }
+    // `--port N` is sugar for `-- --port N`; anything forwarded after `--`
+    // still wins since it comes later.
+    let cli_extra_args: Vec<String> = port
+        .map(|p| vec!["--port".to_string(), p.to_string()])
+        .unwrap_or_default()
+        .into_iter()
+        .chain(cli_extra_args.iter().cloned())
+        .collect();
+    let cli_extra_args = cli_extra_args.as_slice();
 
     // `--host` / `--port` in the forwarded flags move the bind address, so the
     // liveness probe has to look at the socket this invocation would use — not
     // the configured default. Checked before model selection so the common
     // "already up" case doesn't pop the interactive picker first.
     let cli_cfg = llamacpp::effective_config(cfg, cli_extra_args);
-    if llamacpp::is_running(&cli_cfg).await {
-        println!(
-            "llama-server is already running on {}:{}",
-            cli_cfg.host, cli_cfg.port
-        );
+    if let Some(running) = already_running(&cli_cfg).await {
+        report_already_running(&cli_cfg, &running, model_name);
         return Ok(());
     }
 
@@ -134,45 +166,38 @@ pub async fn run(
     // The model's own `extra_args` can carry `--host`/`--port` too, so
     // re-resolve over the full set and re-probe if that moved the target.
     let effective = llamacpp::effective_config(cfg, &all_extra);
-    if (effective.host.as_str(), effective.port) != (cli_cfg.host.as_str(), cli_cfg.port)
-        && llamacpp::is_running(&effective).await
-    {
-        println!(
-            "llama-server is already running on {}:{}",
-            effective.host, effective.port
-        );
-        return Ok(());
-    }
-
-    // A single PID file means `yllama stop` / `yllama attach` follow whichever
-    // server started last — say so rather than silently orphaning the other.
-    if (effective.host.as_str(), effective.port) != (cfg.host.as_str(), cfg.port)
-        && llamacpp::is_running(cfg).await
-    {
-        println!(
-            "Note: another llama-server is still running on {}:{} — `yllama stop` \
-             and `yllama attach` will target this new one.",
-            cfg.host, cfg.port
-        );
+    if (effective.host.as_str(), effective.port) != (cli_cfg.host.as_str(), cli_cfg.port) {
+        if let Some(running) = already_running(&effective).await {
+            report_already_running(&effective, &running, Some(&entry.name));
+            return Ok(());
+        }
     }
     let cfg = &effective;
 
     println!("Starting llama-server with model '{}'...", entry.name);
 
     if foreground {
-        let child = llamacpp::spawn_foreground(cfg, &model_path, &all_extra)?;
+        // Ctrl-C reaches llama-server too (same process group); drop its
+        // registry record on the way out.
+        let port = cfg.port;
+        let _ = ctrlc::set_handler(move || {
+            instances::unregister(port);
+            std::process::exit(0);
+        });
+        let child = llamacpp::spawn_foreground(cfg, &entry.name, &model_path, &all_extra)?;
         let pid = child.id();
-        llamacpp::write_pid(pid)?;
         println!(
             "llama-server running in foreground (PID {pid}) — press Ctrl-C to stop"
         );
-        llamacpp::wait_foreground(child)?;
-        llamacpp::clear_pid();
+        let res = llamacpp::wait_foreground(child);
+        instances::unregister(port);
+        res?;
     } else {
-        let mut child = llamacpp::spawn_daemon(cfg, &model_path, &all_extra)?;
+        let mut child = llamacpp::spawn_daemon(cfg, &entry.name, &model_path, &all_extra)?;
         let pid = child.id();
-        llamacpp::write_pid(pid)?;
-        print!("llama-server started (PID {pid}), waiting for ready...");
+        print!("llama-server '{}' started on port {} (PID {pid}), waiting for ready...", entry.name, cfg.port);
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
         llamacpp::wait_for_ready(cfg, 60, &mut child).await?;
         println!(" ready at http://{}:{}", cfg.host, cfg.port);
     }

@@ -139,13 +139,33 @@ projector) that has gone missing from `~/.yllama/models`.
 ### Server
 
 ```
-yllama start [model] [-- <flags>]   # foreground (debug-friendly)
-yllama serve [model] [-- <flags>]   # background daemon
-yllama stop                         # kill the running server
-yllama attach                       # tail the server log
-# stop/attach use ~/.yllama/llamacpp.pid, falling back to whoever
-# is listening on the configured port if that file is missing/stale
+yllama start [model] [--port N] [-- <flags>]   # foreground (debug-friendly)
+yllama serve [model] [--port N] [-- <flags>]   # background daemon
+yllama list                                    # running servers (alias: ps)
+yllama status [port|model]                     # details for one server
+yllama stop [port|model] | --all               # SIGTERM, SIGKILL after 10s
+yllama attach [port|model]                     # tail -f that server's log
 ```
+
+Several servers can run side by side, one per port — e.g. a chat model and
+an embedding model:
+
+```
+yllama serve Qwen3-4B-Q4_K_M                   # default port 4200
+yllama serve Qwen3-Embedding-0.6B-Q8_0 -p 4201 -- --embedding
+yllama list
+PORT    MODEL                      STATUS       PID      UPTIME   URL
+4200    Qwen3-4B-Q4_K_M            ready        70713    2h05m    http://127.0.0.1:4200
+4201    Qwen3-Embedding-0.6B-Q8_0  ready        70648    2h04m    http://127.0.0.1:4201
+```
+
+Each server yllama starts is recorded in `~/.yllama/instances/<port>.json` and
+logs to `~/.yllama/logs/<port>.log`. `list` checks those records against the
+process table, so a server that died drops out on its own, and a
+`llama-server` started any other way still shows up (marked `*`, no log).
+`status`/`stop`/`attach` take a port, PID or model name, and need none when a
+single server runs. The integrations (`vibe`, `claude`, `sync`, …) talk to
+the configured port.
 
 Extra flags are forwarded verbatim to `llama-server` (`-ngl`, `-c`, `--temp`, etc.).
 

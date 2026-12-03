@@ -3,8 +3,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::config::{yllama_dir, Config};
-use crate::deps;
+use crate::config::Config;
+use crate::{deps, instances};
 
 /// Inspect llama-server's log output for known failure patterns and return
 /// an actionable hint the user can act on immediately.
@@ -38,14 +38,6 @@ pub fn diagnose_error(log: &str) -> Option<String> {
     }
 }
 
-pub fn pid_path() -> PathBuf {
-    yllama_dir().join("llamacpp.pid")
-}
-
-pub fn log_path() -> PathBuf {
-    yllama_dir().join("llamacpp.log")
-}
-
 pub async fn is_running(cfg: &Config) -> bool {
     let url = format!("http://{}:{}/health", cfg.host, cfg.port);
     reqwest::get(&url)
@@ -54,69 +46,15 @@ pub async fn is_running(cfg: &Config) -> bool {
         .unwrap_or(false)
 }
 
-pub fn read_pid() -> Option<u32> {
-    std::fs::read_to_string(pid_path())
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-}
-
 /// Is this PID a live process we're allowed to signal?
 pub fn pid_alive(pid: u32) -> bool {
-    // PID 0 means "my whole process group" to kill(2) — a corrupt PID file
+    // PID 0 means "my whole process group" to kill(2) — a corrupt record
     // must never let us signal ourselves.
     if pid == 0 {
         return false;
     }
     // kill(pid, 0) — no signal sent, just the existence/permission check.
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-}
-
-/// Ask the OS which process is listening on `port`. Covers the servers we
-/// lost track of: PID file deleted, `~/.yllama` wiped, a server started by
-/// hand, or a foreground `yllama start` killed without its Ctrl-C handler
-/// running.
-pub fn find_pid_by_port(port: u16) -> Option<u32> {
-    let out = std::process::Command::new("lsof")
-        .args(["-ti", &format!("tcp:{port}"), "-sTCP:LISTEN"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .find_map(|l| l.trim().parse().ok())
-}
-
-/// Where a resolved PID came from — the caller words its output differently
-/// for a server it didn't start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PidSource {
-    PidFile,
-    Port(u16),
-}
-
-/// Find the running llama-server: the PID file when it still points at a live
-/// process, otherwise whatever is listening on the configured port. A stale
-/// PID file is removed on the way through so it stops shadowing the probe.
-pub fn resolve_pid(cfg: &Config) -> Option<(u32, PidSource)> {
-    match read_pid() {
-        Some(pid) if pid_alive(pid) => Some((pid, PidSource::PidFile)),
-        Some(_) => {
-            clear_pid();
-            find_pid_by_port(cfg.port).map(|pid| (pid, PidSource::Port(cfg.port)))
-        }
-        None => find_pid_by_port(cfg.port).map(|pid| (pid, PidSource::Port(cfg.port))),
-    }
-}
-
-pub fn write_pid(pid: u32) -> Result<()> {
-    std::fs::create_dir_all(yllama_dir())?;
-    std::fs::write(pid_path(), pid.to_string()).context("writing PID file")
-}
-
-pub fn clear_pid() {
-    let _ = std::fs::remove_file(pid_path());
 }
 
 fn base_cmd(cfg: &Config, model_path: &Path, extra_args: &[String]) -> std::process::Command {
@@ -143,11 +81,18 @@ fn base_cmd(cfg: &Config, model_path: &Path, extra_args: &[String]) -> std::proc
     cmd
 }
 
-/// Spawn llama-server as a detached background daemon.
-/// Returns the Child (kept open only so the caller can poll `try_wait()`
-/// while waiting for readiness — it's safe to drop once that's done, since
-/// the process runs in its own session). Stdout/stderr go to llamacpp.log.
-pub fn spawn_daemon(cfg: &Config, model_path: &Path, extra_args: &[String]) -> Result<std::process::Child> {
+/// Spawn llama-server as a detached background daemon and record it in the
+/// instance registry. Returns the Child (kept open only so the caller can
+/// poll `try_wait()` while waiting for readiness — it's safe to drop once
+/// that's done, since the process runs in its own session). Stdout/stderr go
+/// to the per-port log, truncated so a failure diagnosis never reads an
+/// earlier run's output.
+pub fn spawn_daemon(
+    cfg: &Config,
+    model_name: &str,
+    model_path: &Path,
+    extra_args: &[String],
+) -> Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::fs::OpenOptions;
@@ -161,10 +106,14 @@ pub fn spawn_daemon(cfg: &Config, model_path: &Path, extra_args: &[String]) -> R
     })?;
 
     let mut cmd = base_cmd(cfg, model_path, extra_args);
+    let log = instances::log_path(cfg.port);
+    std::fs::create_dir_all(log.parent().unwrap())?;
     let log_file = OpenOptions::new()
         .create(true)
-        .append(true)
-        .open(log_path())?;
+        .write(true)
+        .truncate(true)
+        .open(&log)
+        .with_context(|| format!("opening {}", log.display()))?;
 
     cmd.stdin(Stdio::null())
         .stdout(log_file.try_clone()?)
@@ -178,16 +127,40 @@ pub fn spawn_daemon(cfg: &Config, model_path: &Path, extra_args: &[String]) -> R
         });
     }
 
-    cmd.spawn()
-        .with_context(|| format!("launching {}", cfg.server_bin))
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("launching {}", cfg.server_bin))?;
+    instances::register(&record(cfg, model_name, model_path, extra_args, child.id(), Some(log)))?;
+    Ok(child)
+}
+
+fn record(
+    cfg: &Config,
+    model_name: &str,
+    model_path: &Path,
+    extra_args: &[String],
+    pid: u32,
+    log: Option<PathBuf>,
+) -> instances::Record {
+    instances::Record {
+        pid,
+        host: cfg.host.clone(),
+        port: cfg.port,
+        model: model_name.to_string(),
+        model_path: model_path.to_path_buf(),
+        args: extra_args.to_vec(),
+        log,
+    }
 }
 
 /// Spawn llama-server in the foreground (inherits stdin/stdout; stderr is
 /// piped so it can be tee'd to the terminal while also being inspected for
 /// known failure patterns).
-/// Returns the Child so the caller can wait on it.
+/// Recorded in the instance registry (without a log file) so `yllama list`
+/// shows it. Returns the Child so the caller can wait on it.
 pub fn spawn_foreground(
     cfg: &Config,
+    model_name: &str,
     model_path: &Path,
     extra_args: &[String],
 ) -> Result<std::process::Child> {
@@ -201,10 +174,12 @@ pub fn spawn_foreground(
         )
     })?;
 
-    base_cmd(cfg, model_path, extra_args)
+    let child = base_cmd(cfg, model_path, extra_args)
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("launching {}", cfg.server_bin))
+        .with_context(|| format!("launching {}", cfg.server_bin))?;
+    instances::register(&record(cfg, model_name, model_path, extra_args, child.id(), None))?;
+    Ok(child)
 }
 
 /// Wait for a foreground llama-server child to exit, echoing its stderr to
@@ -240,24 +215,15 @@ pub fn wait_foreground(mut child: std::process::Child) -> Result<()> {
     Ok(())
 }
 
-pub fn kill_server(cfg: &Config) -> Result<()> {
-    let Some((pid, source)) = resolve_pid(cfg) else {
-        bail!(
-            "No running llama-server found (no PID file, and nothing listening on {}:{}).\n\
-             Start one with `yllama serve`.",
-            cfg.host,
-            cfg.port
-        );
-    };
-    if let PidSource::Port(port) = source {
-        println!("No PID file — stopping the server listening on port {port} (PID {pid}).");
-    }
-
-    // SIGTERM first so llama-server can shut down cleanly; escalate only if it
-    // is still around after a grace period.
+/// Stop one server: SIGTERM first so llama-server can shut down cleanly,
+/// SIGKILL if it is still around after a grace period.
+pub fn stop_instance(inst: &instances::Instance) -> Result<()> {
+    let pid = inst.pid;
     if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } != 0 {
         let err = std::io::Error::last_os_error();
-        clear_pid();
+        if !pid_alive(pid) {
+            instances::unregister(inst.port);
+        }
         bail!("Failed to stop PID {pid}: {err}");
     }
 
@@ -270,8 +236,13 @@ pub fn kill_server(cfg: &Config) -> Result<()> {
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
     }
 
-    clear_pid();
-    println!("Stopped llama-server (PID {pid})");
+    if inst.tracked {
+        instances::unregister(inst.port);
+    }
+    println!(
+        "Stopped llama-server '{}' on port {} (PID {pid})",
+        inst.model, inst.port
+    );
     Ok(())
 }
 
@@ -292,13 +263,15 @@ pub async fn wait_for_ready(
             }
         }
         if let Ok(Some(_status)) = child.try_wait() {
-            let log = std::fs::read_to_string(log_path()).unwrap_or_default();
+            instances::unregister(cfg.port);
+            let log_path = instances::log_path(cfg.port);
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
             if let Some(hint) = diagnose_error(&log) {
                 eprintln!("\n{hint}");
             }
             bail!(
                 "llama-server exited before becoming ready — see {}",
-                log_path().display()
+                log_path.display()
             );
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -380,12 +353,6 @@ mod tests {
         assert!(pid_alive(std::process::id()));
         // 0 means "this process group" to kill(2) — never treat it as a server.
         assert!(!pid_alive(0));
-    }
-
-    #[test]
-    fn no_listener_on_unused_port() {
-        // Port 0 is never bound to a listening socket.
-        assert_eq!(find_pid_by_port(0), None);
     }
 
     #[test]

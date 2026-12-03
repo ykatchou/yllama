@@ -2,6 +2,7 @@ mod commands;
 mod config;
 mod deps;
 mod gguf;
+mod instances;
 mod llamacpp;
 mod manifest;
 mod vibe_config;
@@ -27,11 +28,13 @@ enum ReasoningLevel {
     version,
     after_long_help = r#"
 COMMANDS:
-  SERVER
+  SERVER          (one llama-server per port — run as many as you like)
     serve (bg)    Launch llama-server as a background daemon
     start (fg)    Launch llama-server in the foreground
-    stop          Stop the running server
-    attach        View server logs
+    list (ps)     List running servers: port, model, status, uptime
+    status        Details for one server (port or model name)
+    stop          Stop a server (port or model name), or --all
+    attach        Follow a server's log (port or model name)
 
   MODELS
     models list   List all registered models
@@ -146,12 +149,17 @@ EXAMPLES:
     yllama serve                         # Use first/default downloaded model
     yllama serve my-model                # Use specific model
     yllama serve my-model -- -ngl 35     # Use specific model with GPU layers
+    yllama serve other-model --port 4201 # A second server alongside the first
     yllama start -- -ngl 35 -c 8192      # Foreground with GPU + context size
 "#)]
     #[command(alias = "bg")]
     Serve {
         /// Model name from cache (interactive selection if omitted and multiple models available)
         model: Option<String>,
+        /// Port to listen on (default: the configured port, 4200). Use a
+        /// different one per model to run several servers side by side.
+        #[arg(short, long)]
+        port: Option<u16>,
         /// Reasoning/thinking level forwarded to llama-server as `--reasoning`.
         /// `off` disables reasoning; `low`, `medium`, `high`, `max` enable it with
         /// the corresponding effort (sent as `--reasoning on` — the OpenAI API
@@ -217,6 +225,10 @@ EXTRA FLAGS (forwarded verbatim to llama-server):
     Start {
         /// Model name from cache (interactive selection if omitted and multiple models available)
         model: Option<String>,
+        /// Port to listen on (default: the configured port, 4200). Use a
+        /// different one per model to run several servers side by side.
+        #[arg(short, long)]
+        port: Option<u16>,
         /// Reasoning/thinking level forwarded to llama-server as `--reasoning`.
         /// `off` disables reasoning; `low`, `medium`, `high`, `max` enable it with
         /// the corresponding effort (sent as `--reasoning on` — the OpenAI API
@@ -228,10 +240,28 @@ EXTRA FLAGS (forwarded verbatim to llama-server):
         #[arg(last = true)]
         extra_args: Vec<String>,
     },
-    /// Stop the running llama-server
-    Stop,
-    /// Attach to the running llama-server output
-    Attach,
+    /// List running llama-servers (port, model, status, PID, uptime)
+    #[command(visible_alias = "ps", alias = "ls")]
+    List,
+    /// Show details for one running llama-server
+    Status {
+        /// Port, PID or model name (optional when only one server runs)
+        target: Option<String>,
+    },
+    /// Stop a running llama-server (SIGTERM, then SIGKILL after 10s)
+    Stop {
+        /// Port, PID or model name (optional when only one server runs)
+        #[arg(conflicts_with = "all")]
+        target: Option<String>,
+        /// Stop every running llama-server
+        #[arg(short, long)]
+        all: bool,
+    },
+    /// Follow a running llama-server's log
+    Attach {
+        /// Port, PID or model name (optional when only one server runs)
+        target: Option<String>,
+    },
     /// Sync ~/.vibe/config.toml from the running server
     Sync,
     /// Launch Vibe in a directory (auto-starts llama.cpp and syncs Vibe config)
@@ -338,17 +368,23 @@ async fn main() -> Result<()> {
     let cfg = config::load()?;
 
     match cli.command {
-        Commands::Serve { model, thinking, extra_args } => {
-            commands::serve::run(&cfg, model.as_deref(), false, thinking, &extra_args).await?;
+        Commands::Serve { model, port, thinking, extra_args } => {
+            commands::serve::run(&cfg, model.as_deref(), port, false, thinking, &extra_args).await?;
         }
-        Commands::Start { model, thinking, extra_args } => {
-            commands::serve::run(&cfg, model.as_deref(), true, thinking, &extra_args).await?;
+        Commands::Start { model, port, thinking, extra_args } => {
+            commands::serve::run(&cfg, model.as_deref(), port, true, thinking, &extra_args).await?;
         }
-        Commands::Stop => {
-            commands::stop::run(&cfg)?;
+        Commands::List => {
+            commands::list::run(&cfg).await?;
         }
-        Commands::Attach => {
-            commands::attach::run(&cfg)?;
+        Commands::Status { target } => {
+            commands::status::run(&cfg, target.as_deref()).await?;
+        }
+        Commands::Stop { target, all } => {
+            commands::stop::run(&cfg, target.as_deref(), all)?;
+        }
+        Commands::Attach { target } => {
+            commands::attach::run(&cfg, target.as_deref())?;
         }
         Commands::Sync => {
             commands::sync::run(&cfg).await?;

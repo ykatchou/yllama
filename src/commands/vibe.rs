@@ -16,8 +16,7 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
         let (entry, _) = select_model::select_model(&entries)?;
         println!("Auto-starting llama-server with model '{}'...", entry.name);
         let model_path = manifest::model_path(&entry);
-        let mut child = llamacpp::spawn_daemon(cfg, &model_path, &entry.extra_args)?;
-        llamacpp::write_pid(child.id())?;
+        let mut child = llamacpp::spawn_daemon(cfg, &entry.name, &model_path, &entry.extra_args)?;
         print!("Waiting for server to be ready...");
         llamacpp::wait_for_ready(cfg, 60, &mut child).await?;
         println!(" done.");

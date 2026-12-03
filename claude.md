@@ -25,11 +25,15 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 - Force text-only with `yllama serve <model> -- --no-mmproj`.
 
 ### Server Management
-- `yllama serve [model] [-- <flags>]`: Start llama-server as a background daemon.
-- `yllama start [model] [-- <flags>]`: Start llama-server in the **foreground** (useful for debugging).
-- `yllama stop`: Stop the running llama-server (SIGTERM, escalating to SIGKILL after 10s).
-- `yllama attach`: Attach to the running llama-server output.
-- Both resolve the server from `~/.yllama/llamacpp.pid`; if that file is missing or stale they fall back to whatever is listening on the configured port, so a server whose PID file was lost is still stoppable.
+Several llama-servers can run at once, one per port (a service-style setup: chat model + embedding model, …).
+- `yllama serve [model] [--port N] [-- <flags>]`: Start llama-server as a background daemon.
+- `yllama start [model] [--port N] [-- <flags>]`: Start llama-server in the **foreground** (useful for debugging).
+- `yllama list` (alias `ps`): List running servers — port, model, health status, PID, uptime, URL.
+- `yllama status [target]`: Details for one server (context size, vision, log, args).
+- `yllama stop [target] | --all`: Stop a server (SIGTERM, escalating to SIGKILL after 10s).
+- `yllama attach [target]`: Follow a server's log.
+- `target` is a port, PID or model name; it may be omitted when exactly one server runs.
+- Each server yllama starts is recorded in `~/.yllama/instances/<port>.json` and logs to `~/.yllama/logs/<port>.log`. `list` reconciles those records with the process table (`ps`): dead servers are pruned, and llama-servers started any other way show up as untracked (`*`, no log).
 
 ### Vibe Integration
 - `yllama vibe [folder] [-- <vibe-args>]`: Launch Vibe, auto-starting the server and syncing config.
@@ -38,6 +42,6 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 - Changes should be committed along the way.
 - Background server with GPU layers: `yllama serve -- -ngl 35 -c 8192`
 - Foreground server (debug): `yllama start -- -ngl 35 -c 8192`
-- Second instance on another port: `yllama serve <model> -- --port 4202` (the `--port`/`--host` you forward is what `serve`/`start` probe for "already running"; note that `stop`/`attach` and the integrations still follow the last-started server / configured port).
+- Second instance on another port: `yllama serve <model> --port 4202` (same as `-- --port 4202`); the integrations (`vibe`, `claude`, `sync`, …) still use the configured port.
 - Vibe with a specific theme: `yllama vibe -- --theme dark`
 - Vibe in a folder with extra flags: `yllama vibe ~/project -- --theme dark`
