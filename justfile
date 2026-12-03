@@ -37,9 +37,18 @@ ci:
     cargo clippy --all-targets -- -D warnings
     cargo test
 
-# Installe le binaire via cargo (~/.cargo/bin)
-install:
-    cargo install --path .
+bin_dir := env_var('HOME') / ".local/bin"
+
+# Build release et copie le binaire dans `dir` (remplace un éventuel symlink)
+install dir=bin_dir: release
+    rm -f "{{dir}}/yllama"
+    ./target/release/yllama install --dir "{{dir}}"
+
+# Symlink `dir`/yllama vers le build debug : chaque `just build` met à jour la commande
+link dir=bin_dir: build
+    mkdir -p "{{dir}}"
+    ln -sfn "{{justfile_directory()}}/target/debug/yllama" "{{dir}}/yllama"
+    @echo "{{dir}}/yllama -> target/debug/yllama"
 
 # Supprime target/
 clean:
