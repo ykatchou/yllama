@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use crate::commands::models::download;
 use crate::commands::models::hf_search;
-use crate::gguf;
-use crate::manifest::{self, ModelEntry};
+use crate::manifest;
 use dialoguer::{theme::ColorfulTheme, Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
+use yllama_core::{gguf, hf, registry};
 
 /// How a GGUF already on disk is brought into `~/.yllama/models/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,24 +57,7 @@ fn local_gguf_path(input: &str) -> Option<PathBuf> {
     (is_gguf && path.is_file()).then_some(path)
 }
 
-/// Returns true for `owner/repo` shorthand (no scheme, exactly one `/`, no spaces).
-fn is_model_id(s: &str) -> bool {
-    !s.contains(' ') && s.split('/').count() == 2 && !s.starts_with("http")
-}
-
-/// Extract a `owner/repo` model ID from a plain HuggingFace repo page URL
-/// like `https://huggingface.co/owner/repo` (no extra path segments after repo).
-fn hf_repo_model_id(url: &str) -> Option<String> {
-    let path = url
-        .strip_prefix("https://huggingface.co/")
-        .or_else(|| url.strip_prefix("http://huggingface.co/"))?;
-    let parts: Vec<&str> = path.splitn(3, '/').collect();
-    if parts.len() == 2 {
-        Some(format!("{}/{}", parts[0], parts[1]))
-    } else {
-        None
-    }
-}
+use hf::{hf_repo_model_id, is_model_id};
 
 pub async fn run(
     input: &str,
@@ -92,18 +75,18 @@ pub async fn run(
         (None, None) => {}
     }
 
-    let mut download_url = input.to_string();
-
-    if let Some(model_id) = hf_repo_model_id(input) {
+    let download_url = if let Some(model_id) = hf_repo_model_id(input) {
         // Plain HF repo URL — pick a GGUF file interactively.
         println!("Fetching GGUF files from '{}'…", model_id);
-        download_url = hf_search::pick_gguf_url(&model_id).await?;
-        println!("Selected: {}", download_url);
+        let url = hf_search::pick_gguf_url(&model_id).await?;
+        println!("Selected: {}", url);
+        url
     } else if is_model_id(input) {
         // owner/repo shorthand — pick a GGUF file interactively.
         println!("Fetching GGUF files from '{}'…", input);
-        download_url = hf_search::pick_gguf_url(input).await?;
-        println!("Selected: {}", download_url);
+        let url = hf_search::pick_gguf_url(input).await?;
+        println!("Selected: {}", url);
+        url
     } else if !input.starts_with("http") {
         // Free-text search query.
         println!("Searching Hugging Face for '{}'...", input);
@@ -124,23 +107,16 @@ pub async fn run(
         let selected_model = &models[selection];
         println!("Selected model: {}", selected_model.id);
 
-        download_url = hf_search::pick_gguf_url(&selected_model.id).await?;
-        println!("Selected: {}", download_url);
+        let url = hf_search::pick_gguf_url(&selected_model.id).await?;
+        println!("Selected: {}", url);
+        url
     } else {
         // Direct file URL — /blob/ links are browser-facing, convert to /resolve/.
-        download_url = download_url.replace("/blob/", "/resolve/");
-    }
+        hf::normalize_download_url(input)
+    };
 
-    // Derive filename from the last path segment (before any query string)
-    let filename = download_url
-        .split('?')
-        .next()
-        .unwrap_or(&download_url)
-        .split('/')
-        .next_back()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("Cannot derive filename from URL: {download_url}"))?
-        .to_string();
+    let filename = hf::filename_from_url(&download_url)
+        .ok_or_else(|| anyhow::anyhow!("Cannot derive filename from URL: {download_url}"))?;
 
     if !filename.ends_with(".gguf") {
         bail!("URL does not point to a .gguf file (got: {filename})");
@@ -148,7 +124,7 @@ pub async fn run(
 
     let name = match name_override {
         Some(n) => n.to_string(),
-        None => filename.trim_end_matches(".gguf").to_string(),
+        None => registry::default_name(&filename),
     };
 
     let mut entries = manifest::load()?;
@@ -167,100 +143,53 @@ pub async fn run(
         return Ok(());
     }
 
-    println!("Checking that llama.cpp can load this model...");
-    match gguf::architecture(&download_url).await {
-        Ok(arch) => {
-            if let Some(reason) = gguf::unsupported_reason(&arch) {
-                bail!("Refusing to register '{name}': {reason}");
-            }
-        }
+    println!(
+        "Checking that llama.cpp can load this model, and for speculative decoding \
+         and vision support..."
+    );
+    let inspection = registry::inspect_remote(&download_url).await?;
+    if let Err(e) = &inspection.arch {
         // A probe that couldn't run is not evidence against the model.
-        Err(e) => eprintln!("Could not probe the model header ({e:#}) — continuing."),
+        eprintln!("Could not probe the model header ({e}) — continuing.");
+    }
+    if let Some(reason) = inspection.unsupported_reason() {
+        bail!("Refusing to register '{name}': {reason}");
     }
 
-    println!("Checking for MTP / speculative decoding support...");
-    let mut mtp_builtin = gguf::has_builtin_mtp(&download_url).await.unwrap_or(false);
-    let mut draft: Option<(String, String, String)> = None; // (url, filename, spec_type)
-    let repo_id = hf_search::repo_id_from_hf_url(&download_url);
-
-    if mtp_builtin {
+    let mut use_variant = false;
+    if inspection.mtp_builtin {
         println!("MTP: built-in heads detected — will enable automatically at serve time.");
-    } else if let Some(repo_id) = &repo_id {
-        if let Some(variant_url) = hf_search::find_mtp_variant_url(repo_id, &filename)
-            .await
-            .unwrap_or(None)
-        {
-            println!(
-                "MTP: an MTP-enabled variant of this exact quant is available \
-                 (self-speculative decoding, same size, no extra download)."
-            );
-            let use_variant = Confirm::with_theme(&ColorfulTheme::default())
-                .with_prompt("Download the MTP-enabled variant instead?")
-                .default(true)
-                .interact()?;
-            if use_variant {
-                download_url = variant_url;
-                mtp_builtin = true;
-            }
-        }
+    } else if inspection.mtp_variant_url.is_some() {
+        println!(
+            "MTP: an MTP-enabled variant of this exact quant is available \
+             (self-speculative decoding, same size, no extra download)."
+        );
+        use_variant = Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt("Download the MTP-enabled variant instead?")
+            .default(true)
+            .interact()?;
     }
 
-    if !mtp_builtin {
-        if let Some(repo_id) = &repo_id {
-            draft = hf_search::find_drafter_in_repo(repo_id, &filename)
-                .await
-                .unwrap_or(None);
-        }
-        match &draft {
-            Some((_, draft_filename, spec_type)) => {
-                println!(
-                    "Speculative decoding: found drafter '{draft_filename}' ({spec_type}) \
-                     bundled with this model — will download alongside the main file."
-                );
-            }
+    if !inspection.mtp_builtin && !use_variant {
+        match &inspection.drafter {
+            Some(d) => println!(
+                "Speculative decoding: found drafter '{}' ({}) \
+                 bundled with this model — will download alongside the main file.",
+                d.filename, d.spec_type
+            ),
             None => println!("MTP / speculative decoding: not available for this model."),
         }
     }
 
-    let (draft_url, draft_filename, draft_spec_type) =
-        draft.map_or((None, None, None), |(u, f, t)| (Some(u), Some(f), Some(t)));
-
-    println!("Checking for vision / multimodal support...");
-    let mmproj = match &repo_id {
-        Some(repo_id) => hf_search::find_mmproj_in_repo(repo_id)
-            .await
-            .unwrap_or(None),
-        None => None,
-    };
-    match &mmproj {
+    match &inspection.mmproj {
         Some((_, mmproj_filename)) => println!(
             "Vision: found projector '{mmproj_filename}' — will download alongside the \
              main file so images work at serve time."
         ),
         None => println!("Vision: text-only model (no mmproj projector in the repo)."),
     }
-    let (mmproj_url, mmproj_filename) = mmproj.map_or((None, None), |(u, f)| (Some(u), Some(f)));
 
-    entries.push(ModelEntry {
-        name: name.clone(),
-        hf_url: download_url.clone(),
-        filename: filename.clone(),
-        downloaded: false,
-        size_bytes: None,
-        extra_args: vec![],
-        default_model: None,
-        mtp_checked: true,
-        mtp_builtin,
-        draft_url,
-        draft_filename,
-        draft_spec_type,
-        draft_downloaded: false,
-        vision_checked: true,
-        mmproj_url,
-        mmproj_filename,
-        mmproj_downloaded: false,
-        local_source: None,
-    });
+    entries.push(inspection.into_entry(&name, use_variant));
     manifest::save(&entries)?;
     println!("Added model '{name}'.");
 
@@ -379,26 +308,13 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         }
     };
 
-    entries.push(ModelEntry {
-        name: name.clone(),
-        hf_url: String::new(),
-        filename,
-        downloaded: true,
-        size_bytes: Some(size),
-        extra_args: vec![],
-        default_model: None,
-        mtp_checked: true,
-        mtp_builtin,
-        draft_url: None,
-        draft_filename: None,
-        draft_spec_type: None,
-        draft_downloaded: false,
-        vision_checked: true,
-        mmproj_url: None,
-        mmproj_downloaded: mmproj_filename.is_some(),
+    entries.push(registry::local_entry(
+        &manifest::store(),
+        &name,
+        &filename,
+        &src.display().to_string(),
         mmproj_filename,
-        local_source: Some(src.display().to_string()),
-    });
+    )?);
     manifest::save(&entries)?;
 
     println!(
@@ -408,25 +324,7 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
     Ok(())
 }
 
-/// Find the multimodal projector that sits next to a locally-added GGUF.
-/// VLM repos downloaded by hand (git clone, hf CLI) keep `mmproj-*.gguf` in
-/// the same directory as the weights, and it is the only marker that the file
-/// is a VLM at all.
-pub fn sibling_mmproj(model_src: &Path) -> Option<PathBuf> {
-    let dir = model_src.parent()?;
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-            name.is_some_and(|n| n.contains("mmproj") && n.ends_with(".gguf")) && p.is_file()
-        })
-        .collect();
-    // Deterministic pick when a directory holds several precisions.
-    candidates.sort();
-    candidates.into_iter().next()
-}
+pub use registry::sibling_mmproj;
 
 /// Copy or link a projector found on disk into `models_dir()`, returning its
 /// filename there. An identical file already in place is left alone, so

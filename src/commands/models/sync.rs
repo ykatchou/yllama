@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::commands::models::{add, download, hf_search};
-use crate::gguf;
 use crate::manifest;
+use yllama_core::{gguf, registry};
 
 /// Reconcile the manifest with what the model repos and the models directory
 /// actually hold:
@@ -48,8 +48,12 @@ pub async fn run() -> Result<()> {
         if manifest::is_local(entry) {
             continue;
         }
-        for (label, path) in missing_files(entry) {
-            println!("'{}': {label} is missing from disk ({}).", entry.name, path);
+        for (label, path) in registry::missing_files(&manifest::store(), entry) {
+            println!(
+                "'{}': {label} is missing from disk ({}).",
+                entry.name,
+                path.display()
+            );
             needs_download.insert(entry.name.clone());
         }
     }
@@ -71,26 +75,6 @@ pub async fn run() -> Result<()> {
     }
 
     Ok(())
-}
-
-/// Files an entry has registered that aren't on disk, as `(label, path)`.
-fn missing_files(entry: &manifest::ModelEntry) -> Vec<(&'static str, String)> {
-    let mut missing = Vec::new();
-    let main = manifest::model_path(entry);
-    if entry.downloaded && !main.exists() {
-        missing.push(("the model file", main.display().to_string()));
-    }
-    if let Some(draft) = manifest::draft_model_path(entry) {
-        if entry.draft_downloaded && !draft.exists() {
-            missing.push(("the drafter", draft.display().to_string()));
-        }
-    }
-    if let Some(mmproj) = manifest::mmproj_path(entry) {
-        if entry.mmproj_downloaded && !mmproj.exists() {
-            missing.push(("the vision projector", mmproj.display().to_string()));
-        }
-    }
-    missing
 }
 
 /// Backfill MTP / speculative-decoding detection for one entry. For a model
@@ -150,16 +134,19 @@ async fn check_mtp(
             None => None,
         };
         match draft {
-            Some((draft_url, draft_filename, spec_type)) => {
-                println!("  Speculative decoding: found drafter '{draft_filename}' ({spec_type}).");
+            Some(drafter) => {
+                println!(
+                    "  Speculative decoding: found drafter '{}' ({}).",
+                    drafter.filename, drafter.spec_type
+                );
                 let fetch_it = Confirm::with_theme(&ColorfulTheme::default())
                     .with_prompt(format!("Download the drafter for '{name}'?"))
                     .default(true)
                     .interact()?;
                 if fetch_it {
-                    entries[i].draft_url = Some(draft_url);
-                    entries[i].draft_filename = Some(draft_filename);
-                    entries[i].draft_spec_type = Some(spec_type);
+                    entries[i].draft_url = Some(drafter.url);
+                    entries[i].draft_filename = Some(drafter.filename);
+                    entries[i].draft_spec_type = Some(drafter.spec_type);
                     needs_download.insert(name.clone());
                 }
             }

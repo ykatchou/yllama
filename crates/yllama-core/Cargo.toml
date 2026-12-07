@@ -1,0 +1,18 @@
+[package]
+name = "yllama-core"
+version = "0.1.0"
+edition = "2021"
+description = "Model management shared by the yllama CLI and yllama-android: manifest, GGUF probing, Hugging Face lookup, downloads, llama-server arguments."
+
+[dependencies]
+anyhow = "1"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util"] }
+# rustls (webpki roots) so the crate also builds for Android without OpenSSL.
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }

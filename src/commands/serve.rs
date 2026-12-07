@@ -1,4 +1,5 @@
 use anyhow::{bail, Result};
+use yllama_core::serve::ServeNote;
 
 use crate::{
     commands::select_model, config::Config, instances, llamacpp, manifest, ReasoningLevel,
@@ -100,66 +101,34 @@ pub async fn run(
         );
     }
 
-    // Model-level defaults come first; CLI flags take precedence (appended last)
-    let reasoning_flag = match thinking {
-        ReasoningLevel::Off => vec!["--reasoning".to_string(), "off".to_string()],
-        _ => vec!["--reasoning".to_string(), "on".to_string()],
-    };
-    let mut all_extra: Vec<String> = entry
-        .extra_args
-        .iter()
-        .chain(reasoning_flag.iter())
-        .chain(cli_extra_args.iter())
-        .cloned()
-        .collect();
-
-    // Enable speculative decoding automatically when available, unless the
-    // user already asked for a specific speculative decoding setup themselves.
-    if !all_extra.iter().any(|a| a == "--spec-type") {
-        if entry.mtp_builtin {
-            println!("MTP: built-in heads detected — enabling draft-mtp speculative decoding.");
-            all_extra.push("--spec-type".to_string());
-            all_extra.push("draft-mtp".to_string());
-        } else if entry.draft_downloaded {
-            if let Some(draft_path) = manifest::draft_model_path(&entry) {
-                if let Some(spec_type) = &entry.draft_spec_type {
-                    if draft_path.exists() {
-                        println!(
-                            "Speculative decoding: using drafter '{}' ({spec_type}).",
-                            draft_path.display()
-                        );
-                        all_extra.push("--model-draft".to_string());
-                        all_extra.push(draft_path.to_string_lossy().into_owned());
-                        all_extra.push("--spec-type".to_string());
-                        all_extra.push(spec_type.clone());
-                    }
-                }
+    // Model-level defaults come first; CLI flags take precedence (appended
+    // last). Speculative decoding and vision are switched on when available.
+    let serve_args = yllama_core::serve::server_args(
+        &manifest::store(),
+        &entry,
+        thinking != ReasoningLevel::Off,
+        cli_extra_args,
+    );
+    for note in &serve_args.notes {
+        match note {
+            ServeNote::MtpBuiltin => {
+                println!("MTP: built-in heads detected — enabling draft-mtp speculative decoding.")
             }
+            ServeNote::Drafter { path, spec_type } => println!(
+                "Speculative decoding: using drafter '{}' ({spec_type}).",
+                path.display()
+            ),
+            ServeNote::Vision { path } => {
+                println!("Vision: using projector '{}'.", path.display())
+            }
+            ServeNote::VisionMissing { path } => println!(
+                "Vision: projector '{}' is registered but not on disk — \
+                 serving text-only. Run `yllama models sync` to fetch it.",
+                path.display()
+            ),
         }
     }
-
-    // llama-server only auto-fetches a projector for `-hf` downloads; served
-    // from a local `-m` path it needs `--mmproj` spelled out, or the weights
-    // load text-only and `/props` reports `modalities: {vision: false}`.
-    let user_set_mmproj = all_extra
-        .iter()
-        .any(|a| matches!(a.as_str(), "--mmproj" | "-mm" | "--mmproj-url" | "-mmu"))
-        || all_extra.iter().any(|a| a == "--no-mmproj");
-    if !user_set_mmproj {
-        if let Some(mmproj_path) = manifest::mmproj_path(&entry) {
-            if manifest::vision_ready(&entry) {
-                println!("Vision: using projector '{}'.", mmproj_path.display());
-                all_extra.push("--mmproj".to_string());
-                all_extra.push(mmproj_path.to_string_lossy().into_owned());
-            } else {
-                println!(
-                    "Vision: projector '{}' is registered but not on disk — \
-                     serving text-only. Run `yllama models sync` to fetch it.",
-                    mmproj_path.display()
-                );
-            }
-        }
-    }
+    let all_extra = serve_args.args;
 
     if !all_extra.is_empty() {
         println!("Extra args: {}", all_extra.join(" "));

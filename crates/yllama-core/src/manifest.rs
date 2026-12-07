@@ -1,0 +1,249 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelEntry {
+    pub name: String,
+    pub hf_url: String,
+    pub filename: String,
+    pub downloaded: bool,
+    pub size_bytes: Option<u64>,
+    /// Default extra llama.cpp flags for this model (e.g. ["-ngl", "35", "-c", "8192"]).
+    /// Merged with any flags passed on the CLI at serve time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_args: Vec<String>,
+    /// When Some(name), this model is marked as the user's default choice.
+    /// Set interactively via `yllama serve` menu when multiple models exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// Whether speculative-decoding support (MTP or a separate drafter file)
+    /// has been probed for this model yet. Old manifest entries default to
+    /// `false` so `yllama models sync` knows to backfill them.
+    #[serde(default)]
+    pub mtp_checked: bool,
+    /// True when the downloaded GGUF has MTP heads baked in (e.g. DeepSeek,
+    /// GLM, or a `-MTP-GGUF` variant of a Qwen model) — self-speculative
+    /// decoding is enabled automatically at serve time via `--spec-type
+    /// draft-mtp`, no extra file needed.
+    #[serde(default)]
+    pub mtp_builtin: bool,
+    /// Download URL for a separate speculative-decoding drafter GGUF bundled
+    /// in the same HF repo (e.g. Muse-Glimmer's `dflash-kquant.gguf`), if one
+    /// was found and the user opted to fetch it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_url: Option<String>,
+    /// Filename of the drafter GGUF, relative to the models directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_filename: Option<String>,
+    /// The `--spec-type` value the drafter requires (e.g. `draft-dflash`,
+    /// `draft-dspark`, `draft-eagle3`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_spec_type: Option<String>,
+    /// Whether the drafter GGUF has been downloaded.
+    #[serde(default)]
+    pub draft_downloaded: bool,
+    /// Whether vision / multimodal support has been probed for this model
+    /// yet. Old manifest entries default to `false` so `yllama models sync`
+    /// knows to backfill them.
+    #[serde(default)]
+    pub vision_checked: bool,
+    /// Download URL for the multimodal projector (`mmproj-*.gguf`) that pairs
+    /// with this model, when the model is a VLM. Without it llama-server
+    /// loads the weights text-only and reports `modalities.vision: false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj_url: Option<String>,
+    /// Filename of the multimodal projector GGUF, relative to the models directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj_filename: Option<String>,
+    /// Whether the projector GGUF is present in the models directory.
+    #[serde(default)]
+    pub mmproj_downloaded: bool,
+    /// For models registered from a file already on disk (`yllama models add
+    /// <path.gguf>`), the absolute path the user pointed at. The entry in
+    /// the models directory is then a copy or a symlink of it, and there is
+    /// nothing to download — `hf_url` is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_source: Option<String>,
+}
+
+/// A models directory and the `manifest.json` that indexes it. The CLI uses
+/// `~/.yllama/models`; the Android app uses its private files directory.
+#[derive(Debug, Clone)]
+pub struct ModelStore {
+    dir: PathBuf,
+}
+
+impl ModelStore {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn manifest_path(&self) -> PathBuf {
+        self.dir.join("manifest.json")
+    }
+
+    pub fn load(&self) -> Result<Vec<ModelEntry>> {
+        let path = self.manifest_path();
+        if !path.exists() {
+            return Ok(vec![]);
+        }
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_str(&text).context("parsing manifest.json")
+    }
+
+    /// Writes through a temporary file and a rename, so a crash mid-write
+    /// never leaves a truncated manifest behind.
+    pub fn save(&self, entries: &[ModelEntry]) -> Result<()> {
+        let path = self.manifest_path();
+        std::fs::create_dir_all(&self.dir)?;
+        let text = serde_json::to_string_pretty(entries)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))
+    }
+
+    pub fn model_path(&self, entry: &ModelEntry) -> PathBuf {
+        self.dir.join(&entry.filename)
+    }
+
+    /// Path to the entry's separate drafter GGUF, if one is registered.
+    /// Does not check whether the file has actually been downloaded yet.
+    pub fn draft_model_path(&self, entry: &ModelEntry) -> Option<PathBuf> {
+        entry.draft_filename.as_ref().map(|f| self.dir.join(f))
+    }
+
+    /// Path to the entry's multimodal projector GGUF, if one is registered.
+    /// Does not check whether the file has actually been fetched yet.
+    pub fn mmproj_path(&self, entry: &ModelEntry) -> Option<PathBuf> {
+        entry.mmproj_filename.as_ref().map(|f| self.dir.join(f))
+    }
+
+    /// True when the model is a VLM whose projector is on disk, i.e. serving it
+    /// will actually accept images.
+    pub fn vision_ready(&self, entry: &ModelEntry) -> bool {
+        entry.mmproj_downloaded
+            && self
+                .mmproj_path(entry)
+                .is_some_and(|p| std::fs::symlink_metadata(&p).is_ok() && p.exists())
+    }
+
+    /// Return the active model: first, the user's marked default (if downloaded);
+    /// otherwise the first downloaded model in manifest order.
+    pub fn find_active_model<'a>(&self, entries: &'a [ModelEntry]) -> Option<&'a ModelEntry> {
+        if let Some(default_name) = entries.iter().find_map(|e| e.default_model.as_deref()) {
+            if let Some(e) = entries
+                .iter()
+                .find(|e| e.name == default_name && e.downloaded)
+            {
+                return Some(e);
+            }
+        }
+        entries
+            .iter()
+            .find(|e| e.downloaded && self.model_path(e).exists())
+    }
+
+    /// Resolve the currently running model name from the server's `/v1/models` response.
+    /// Falls back to `find_active_model` if no match is found.
+    pub fn resolve_running_model_name(
+        &self,
+        live_model_ids: &[&str],
+        entries: &[ModelEntry],
+    ) -> Option<String> {
+        for live_id in live_model_ids {
+            if let Some(entry) = entries.iter().find(|e| {
+                e.name == *live_id || e.filename.contains(live_id) || live_id.contains(&e.name)
+            }) {
+                return Some(entry.name.clone());
+            }
+        }
+        self.find_active_model(entries).map(|e| e.name.clone())
+    }
+
+    /// Mark `name` as the default model (clearing any previous default).
+    pub fn set_default(&self, name: &str) -> Result<()> {
+        let mut entries = self.load()?;
+        if find(&entries, name).is_none() {
+            anyhow::bail!("Model '{name}' not found in manifest.");
+        }
+        for e in entries.iter_mut() {
+            e.default_model = (e.name == name).then(|| name.to_string());
+        }
+        self.save(&entries)
+    }
+}
+
+pub fn find<'a>(entries: &'a [ModelEntry], name: &str) -> Option<&'a ModelEntry> {
+    entries.iter().find(|e| e.name == name)
+}
+
+/// True for entries registered from a local file rather than a download.
+pub fn is_local(entry: &ModelEntry) -> bool {
+    entry.local_source.is_some()
+}
+
+/// Format bytes into a human-readable string (GB / MB / B).
+pub fn format_bytes(b: u64) -> String {
+    const GB: u64 = 1_073_741_824;
+    const MB: u64 = 1_048_576;
+    if b >= GB {
+        format!("{:.1} GB", b as f64 / GB as f64)
+    } else if b >= MB {
+        format!("{:.1} MB", b as f64 / MB as f64)
+    } else {
+        format!("{b} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn entry(name: &str) -> ModelEntry {
+        serde_json::from_value(serde_json::json!({
+            "name": name,
+            "hf_url": format!("https://huggingface.co/o/r/resolve/main/{name}.gguf"),
+            "filename": format!("{name}.gguf"),
+            "downloaded": false,
+            "size_bytes": null,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path().join("models"));
+        assert!(store.load().unwrap().is_empty());
+        store.save(&[entry("a"), entry("b")]).unwrap();
+        let names: Vec<String> = store.load().unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert!(!dir.path().join("models/manifest.json.tmp").exists());
+    }
+
+    #[test]
+    fn set_default_keeps_a_single_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path());
+        store.save(&[entry("a"), entry("b")]).unwrap();
+        store.set_default("a").unwrap();
+        store.set_default("b").unwrap();
+        let entries = store.load().unwrap();
+        assert_eq!(entries[0].default_model, None);
+        assert_eq!(entries[1].default_model.as_deref(), Some("b"));
+        assert!(store.set_default("nope").is_err());
+    }
+
+    #[test]
+    fn bytes_are_human_readable() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(5 * 1_048_576), "5.0 MB");
+        assert_eq!(format_bytes(3 * 1_073_741_824 / 2), "1.5 GB");
+    }
+}

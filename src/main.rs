@@ -1,7 +1,6 @@
 mod commands;
 mod config;
 mod deps;
-mod gguf;
 mod instances;
 mod llamacpp;
 mod manifest;

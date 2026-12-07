@@ -29,13 +29,13 @@ fmt:
 
 # Clippy, warnings en erreur
 lint:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # Tout ce qu'il faut avant un commit
 ci:
     cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
-    cargo test
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
 
 bin_dir := env_var('HOME') / ".local/bin"
 
