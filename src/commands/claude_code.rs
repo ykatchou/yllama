@@ -46,13 +46,25 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
         model_name
     );
     use std::os::unix::process::CommandExt;
-    let err = std::process::Command::new("claude")
-        .current_dir(&folder)
+    let mut cmd = std::process::Command::new("claude");
+    cmd.current_dir(&folder)
         .arg("--model")
         .arg(&model_name)
         .args(extra_args)
         .env("ANTHROPIC_BASE_URL", &base_url)
         .env("ANTHROPIC_AUTH_TOKEN", "local")
-        .exec();
+        // Tool search returns `tool_reference` content blocks, which the
+        // llama.cpp chat templates (Qwen's at least) reject with a 500.
+        .env("ENABLE_TOOL_SEARCH", "false");
+    // Claude Code doesn't know a local model's window and assumes 1M tokens,
+    // so it would compact far too late: give it the server's real size.
+    if let Some(ctx) = llamacpp::fetch_props(&base_url)
+        .await
+        .as_ref()
+        .and_then(llamacpp::context_size)
+    {
+        cmd.env("CLAUDE_CODE_MAX_CONTEXT_TOKENS", ctx.to_string());
+    }
+    let err = cmd.exec();
     anyhow::bail!("Failed to exec claude: {err}");
 }

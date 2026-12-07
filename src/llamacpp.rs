@@ -46,6 +46,21 @@ pub async fn is_running(cfg: &Config) -> bool {
         .unwrap_or(false)
 }
 
+/// llama-server's `/props` (chat template, context size, modalities), or
+/// `None` when the server is unreachable or answers with an error.
+pub async fn fetch_props(base_url: &str) -> Option<serde_json::Value> {
+    let resp = reqwest::get(format!("{base_url}/props")).await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json().await.ok()
+}
+
+/// Context size of one slot, as `/props` reports it.
+pub fn context_size(props: &serde_json::Value) -> Option<u64> {
+    props["default_generation_settings"]["n_ctx"].as_u64()
+}
+
 /// Is this PID a live process we're allowed to signal?
 pub fn pid_alive(pid: u32) -> bool {
     // PID 0 means "my whole process group" to kill(2) — a corrupt record
