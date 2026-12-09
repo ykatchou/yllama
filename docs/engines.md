@@ -1,6 +1,8 @@
 # Moteurs d'inférence multiples : llama.cpp, MLX, Basalt, Strata
 
-Statut : **étude / proposition** — rien n'est implémenté.
+Statut : étape 1 faite (trait `Engine` dans `yllama-core/src/engine/`, llama.cpp + MLX côté
+lancement, `src/server.rs` générique). Il reste, pour MLX : `models add`/`download` d'un repo MLX
+(layout répertoire).
 
 ## 1. Les moteurs candidats
 
