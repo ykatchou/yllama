@@ -11,7 +11,7 @@ lancement, `src/server.rs` générique). Il reste, pour MLX : `models add`/`down
 | Binaire serveur | `llama-server` | `mlx_lm.server` (script Python) | `basalt` (voir §1.1) | aucun CLI documenté (installeur `setup.sh` / `START-HERE.bat`) |
 | Lancement | `-m <file> --host --port` | `--model <dir\|repo HF> --host --port` | selon la variante | interactif |
 | Format modèle | 1 fichier GGUF (+ mmproj, drafter) | **répertoire** MLX (safetensors + config + tokenizer) | `.basalt` / GGUF / MLX selon la variante | GGUF (fork ggml) |
-| Plateforme | toutes | Apple Silicon uniquement | selon la variante | Win/Linux, GPU NVIDIA/AMD ≥ 12 Go |
+| Plateforme | toutes | Apple Silicon uniquement | selon la variante | Win/Linux GPU ≥ 12 Go ; Mac M1–M5 (Metal, expérimental) |
 | OpenAI `/v1/chat/completions` | oui | oui | oui | oui |
 | `/v1/models` | oui | oui | oui (g-cqd), non documenté ailleurs | non documenté |
 | Anthropic `/v1/messages` | oui | **non** (seulement `mlx_lm.server_v2`, expérimental) | oui | oui |
@@ -37,15 +37,47 @@ jesdga95).
 
 ### 1.2 Strata
 
-Strata (mach10x, fork de Niko1221/Strata) est une **application**, pas un serveur pilotable. Un
-installeur interactif choisit le modèle et le contexte, télécharge ~70 Go, puis lance le serveur en
-avant-plan sur `127.0.0.1:8080`. Il ne supporte pas macOS et n'a pas de CLI documenté (des flags
-existent peut-être dans `docs/INSTALL.md`, à vérifier). Deux options réalistes :
+Strata (Niko1221/Strata, MIT) a d'abord été une application Windows/Linux pour GPU NVIDIA ou AMD. Depuis
+la v0.1.44 (oct. 2026), il a un **moteur Metal expérimental**, pour Apple Silicon M1 à M5 et macOS 15+.
+Il s'installe depuis les sources (`./setup.sh`) et propose `strata launch --model`, `--port`,
+`--parallel N`, `strata bench run`, sur le port 8080. Il expose l'API OpenAI et Anthropic
+(`/v1/messages`). Limites connues sur Mac (déc. 2026) :
+- un échec au lancement sur les machines de 24 et 32 Go (« no arena region for the prompt buffers »,
+  corrigé par la PR #2345, pas encore mergée) ;
+- pas de génération parallèle ;
+- un contexte testé seulement jusqu'à 32K.
+
+Deux façons de l'intégrer :
 
 - **mode « externe »** : yllama ne lance pas Strata, il s'y *attache* (`yllama attach-url
-  http://host:8080 --engine strata`) pour que `vibe` / `claude` / `pi` l'utilisent. C'est utile si
-  Strata tourne sur une autre machine du réseau (un PC Linux avec GPU, par exemple) ;
-- spawn complet, seulement si l'installeur expose un mode non interactif.
+  http://host:8080 --engine strata`), par exemple quand Strata tourne sur un PC Linux avec GPU du
+  réseau ;
+- **spawn** via `strata launch`, une fois le CLI vérifié sur une version installée.
+
+### 1.3 Autres moteurs repérés (déc. 2026)
+
+| Moteur | Plateforme | Serveur | API | Qwen4-35B-A3B |
+|---|---|---|---|---|
+| **oMLX** (jundot/omlx, Apache-2.0) | macOS 15+ | `omlx serve --model-dir <dir> --port N` | OpenAI + Anthropic | oui (oQ4e-mtp, MTP, table n-gram sur SSD) |
+| **Splash** (incoai/splash, Apache-2.0) | M3+ et macOS 26.4+ (build M1/M2 séparé, non vérifié) | `splash serve --model <hf:quant> --port N` | OpenAI + Anthropic | oui (GGUF et MLX), DFlash 2 |
+| **uzu / Mirai** (trymirai/uzu, MIT) | macOS 27+ | `mirai server --model <id> --host --port` | OpenAI seulement | oui (format maison `trymirai/…-M`) |
+| **mlx-serve** (ddalcu/mlx-serve) | macOS | GGUF + MLX, API Ollama | OpenAI + Ollama | non documenté |
+| **vllm-metal** | Apple Silicon | `vllm serve` | OpenAI | non documenté |
+| **LM Studio**, **Ollama** | toutes | applications | OpenAI (+ Ollama) | LM Studio garde la table n-gram en RAM (34 Go à 8K) ; Ollama non mesuré |
+
+**Débits mesurés** sur Mac Studio M5 Ultra (libre-software.net, 4-bit, contexte court) :
+
+| Moteur | sans MTP | avec MTP ou draft |
+|---|---|---|
+| Splash 1.7.7 | – | 347 (draft DFlash2) |
+| oMLX 0.8.5 | 193 | 305 |
+| uzu 0.7.12 | 277 | – |
+| Strata 0.2.28 | 148 | 222 |
+| llama.cpp b13044 | 100 | 162 |
+| mlx-lm (PR #2141) | 62–69 | – |
+
+Basalt (goodmai) **refuse encore** le type `qwen4_moe` des fichiers publiés. Sur sa propre build
+3-bit, il annonce 34–38 tok/s sur un M4 Pro 24 Go.
 
 ## 2. Ce qui est couplé à llama.cpp aujourd'hui
 
@@ -184,7 +216,7 @@ llama.cpp le prend en argument du serveur. Pour mlx-lm, le thinking se pilote pa
 ## 5. Questions ouvertes
 
 - Quel Basalt ? (jesdga95 = NVIDIA uniquement ; goodmai et g-cqd = macOS 27+.)
-- Faut-il des serveurs distants pour Strata et Basalt-Blackwell, qui ne tournent pas sur Mac ?
+- Faut-il des serveurs distants pour Basalt-Blackwell (NVIDIA uniquement) et Strata sur un PC GPU ?
   Cela demande un type d'instance « distante » dans `list` (sans PID, seulement une URL).
 - MLX : `mlx_lm.server` (stable, sans Anthropic) ou `mlx_lm.server_v2` (expérimental, avec
   Anthropic) ?
@@ -197,4 +229,8 @@ llama.cpp le prend en argument du serveur. Pour mlx-lm, le thinking se pilote pa
 - mlx-lm : <https://github.com/ml-explore/mlx-lm> (README, `mlx_lm/SERVER.md`).
 - Basalt : <https://github.com/jesdga95/basalt>, <https://basalt.jgulfo.com/>,
   <https://github.com/goodmai/basalt>, <https://github.com/g-cqd/Basalt>.
-- Strata : <https://github.com/mach10x/strata>, <https://stratallm.org/>.
+- Strata : <https://github.com/Niko1221/Strata>, <https://smartscope.blog/en/blog/strata-mac-metal-support-setup-guide-model-selection-2026/>.
+- Comparatif Qwen4 sur Mac : <https://libre-software.net/ai/qwen4-35b-a3b-mac-studio-m5-ultra/>,
+  <https://github.com/eppser/qwen4-mac-bench>, <https://ai-on-mac.com/articles/qwen4-35b-a3b-mac-en/>.
+- oMLX <https://github.com/jundot/omlx> · Splash <https://github.com/incoai/splash> ·
+  uzu <https://github.com/trymirai/uzu> · mlx-serve <https://github.com/ddalcu/mlx-serve>.
