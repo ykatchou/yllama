@@ -3,11 +3,11 @@ use futures_util::future::join_all;
 
 use crate::{config::Config, instances};
 
-/// `yllama list` — one line per running llama-server, à la `docker ps`.
+/// `yllama list` — one line per running server, à la `docker ps`.
 pub async fn run(cfg: &Config) -> Result<()> {
     let all = instances::discover(cfg);
     if all.is_empty() {
-        println!("No llama-server running. Start one with `yllama serve <model>`.");
+        println!("No server running. Start one with `yllama serve <model>`.");
         return Ok(());
     }
     print_table(&all).await;
@@ -33,8 +33,8 @@ pub async fn print_table(all: &[instances::Instance]) {
         .max(5);
 
     println!(
-        "{:<6}  {:<model_w$}  {:<11}  {:<7}  {:<7}  URL",
-        "PORT", "MODEL", "STATUS", "PID", "UPTIME"
+        "{:<6}  {:<model_w$}  {:<9}  {:<11}  {:<7}  {:<7}  URL",
+        "PORT", "MODEL", "ENGINE", "STATUS", "PID", "UPTIME"
     );
     for (i, h) in all.iter().zip(&health) {
         let uptime = i
@@ -42,9 +42,10 @@ pub async fn print_table(all: &[instances::Instance]) {
             .map(instances::format_uptime)
             .unwrap_or_else(|| "-".into());
         println!(
-            "{:<6}  {:<model_w$}  {:<11}  {:<7}  {:<7}  {}",
+            "{:<6}  {:<model_w$}  {:<9}  {:<11}  {:<7}  {:<7}  {}",
             i.port,
             model_cell(i),
+            i.engine.id(),
             h.to_string(),
             i.pid,
             uptime,

@@ -2,8 +2,8 @@ mod commands;
 mod config;
 mod deps;
 mod instances;
-mod llamacpp;
 mod manifest;
+mod server;
 mod vibe_config;
 
 use anyhow::Result;
@@ -23,13 +23,13 @@ enum ReasoningLevel {
 #[derive(Parser)]
 #[command(
     name = "yllama",
-    about = "Manage your local llama.cpp + Vibe AI stack",
+    about = "Manage your local AI stack: inference engines (llama.cpp, MLX), models, coding agents",
     version,
     after_long_help = r#"
 COMMANDS:
-  SERVER          (one llama-server per port — run as many as you like)
-    serve (bg)    Launch llama-server as a background daemon
-    start (fg)    Launch llama-server in the foreground
+  SERVER          (one server per port — run as many as you like; the model picks the engine)
+    serve (bg)    Launch a model server as a background daemon
+    start (fg)    Launch a model server in the foreground
     list (ps)     List running servers: port, model, status, uptime
     status        Details for one server (port or model name)
     stop          Stop a server (port or model name), or --all
@@ -75,9 +75,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Launch llama-server as a background daemon
+    /// Launch a model server (llama-server, mlx_lm.server) as a background daemon
     #[command(long_about = r#"
-Launch llama-server as a background daemon.
+Launch the model's engine server (llama-server for GGUF, mlx_lm.server for MLX)
+as a background daemon.
 
 If multiple models are downloaded and none is specified, an interactive menu
 appears to select one. Use `yllama models download <name>` to add models.
@@ -85,7 +86,7 @@ appears to select one. Use `yllama models download <name>` to add models.
 MODEL:
     Name from cache (uses first downloaded model if omitted)
 
-EXTRA FLAGS (forwarded verbatim to llama-server):
+EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
     GPU
       -ngl <N>              Number of GPU layers (e.g., -ngl 35)
       --split-mode <m>      Split mode: none, layer, row, tensor
@@ -159,22 +160,22 @@ EXAMPLES:
         /// different one per model to run several servers side by side.
         #[arg(short, long)]
         port: Option<u16>,
-        /// Reasoning/thinking level forwarded to llama-server as `--reasoning`.
+        /// Reasoning/thinking level (llama-server `--reasoning`, MLX `enable_thinking`).
         /// `off` disables reasoning; `low`, `medium`, `high`, `max` enable it with
         /// the corresponding effort (sent as `--reasoning on` — the OpenAI API
         /// parameter `reasoning_effort` overrides this per-request).
         #[arg(long, visible_alias = "tk", value_enum, default_value = "off")]
         thinking: ReasoningLevel,
-        /// Extra flags forwarded verbatim to llama-server
+        /// Extra flags forwarded verbatim to the engine's server
         /// Use `--` to separate flags from the model name (e.g. `yllama serve model1 -- -ngl 35`)
         #[arg(last = true)]
         extra_args: Vec<String>,
     },
-    /// Launch llama-server in the foreground (useful for debugging)
+    /// Launch a model server in the foreground (useful for debugging)
     #[command(long_about = r#"
-Launch llama-server in the foreground (useful for debugging).
+Launch the model's engine server in the foreground (useful for debugging).
 
-EXTRA FLAGS (forwarded verbatim to llama-server):
+EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
     GPU
       -ngl <N>              Number of GPU layers (e.g., -ngl 35)
       --split-mode <m>      Split mode: none, layer, row, tensor
@@ -228,42 +229,42 @@ EXTRA FLAGS (forwarded verbatim to llama-server):
         /// different one per model to run several servers side by side.
         #[arg(short, long)]
         port: Option<u16>,
-        /// Reasoning/thinking level forwarded to llama-server as `--reasoning`.
+        /// Reasoning/thinking level (llama-server `--reasoning`, MLX `enable_thinking`).
         /// `off` disables reasoning; `low`, `medium`, `high`, `max` enable it with
         /// the corresponding effort (sent as `--reasoning on` — the OpenAI API
         /// parameter `reasoning_effort` overrides this per-request).
         #[arg(long, visible_alias = "tk", value_enum, default_value = "off")]
         thinking: ReasoningLevel,
-        /// Extra flags forwarded verbatim to llama-server
+        /// Extra flags forwarded verbatim to the engine's server
         /// Use `--` to separate flags from the model name (e.g. `yllama start -- -ngl 35`)
         #[arg(last = true)]
         extra_args: Vec<String>,
     },
-    /// List running llama-servers (port, model, status, PID, uptime)
+    /// List running servers (port, model, engine, status, PID, uptime)
     #[command(visible_alias = "ps", alias = "ls")]
     List,
-    /// Show details for one running llama-server
+    /// Show details for one running server
     Status {
         /// Port, PID or model name (optional when only one server runs)
         target: Option<String>,
     },
-    /// Stop a running llama-server (SIGTERM, then SIGKILL after 10s)
+    /// Stop a running server (SIGTERM, then SIGKILL after 10s)
     Stop {
         /// Port, PID or model name (optional when only one server runs)
         #[arg(conflicts_with = "all")]
         target: Option<String>,
-        /// Stop every running llama-server
+        /// Stop every running server
         #[arg(short, long)]
         all: bool,
     },
-    /// Follow a running llama-server's log
+    /// Follow a running server's log
     Attach {
         /// Port, PID or model name (optional when only one server runs)
         target: Option<String>,
     },
     /// Sync ~/.vibe/config.toml from the running server
     Sync,
-    /// Launch Vibe in a directory (auto-starts llama.cpp and syncs Vibe config)
+    /// Launch Vibe in a directory (auto-starts a server and syncs Vibe config)
     Vibe {
         /// Directory to open in Vibe (defaults to current directory)
         folder: Option<PathBuf>,
@@ -271,7 +272,7 @@ EXTRA FLAGS (forwarded verbatim to llama-server):
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         extra_args: Vec<String>,
     },
-    /// Launch Claude Code with the local llama.cpp server (auto-starts llama.cpp)
+    /// Launch Claude Code with the local server (auto-starts one)
     #[command(alias = "claude")]
     ClaudeCode {
         /// Directory to open in Claude Code (defaults to current directory)
@@ -281,7 +282,7 @@ EXTRA FLAGS (forwarded verbatim to llama-server):
         extra_args: Vec<String>,
     },
 
-    /// Launch Hermes with the local llama.cpp server (auto-starts llama.cpp)
+    /// Launch Hermes with the local server (auto-starts one)
     Hermes {
         /// Directory to open in Hermes (defaults to current directory)
         folder: Option<PathBuf>,
@@ -290,7 +291,7 @@ EXTRA FLAGS (forwarded verbatim to llama-server):
         extra_args: Vec<String>,
     },
 
-    /// Launch pi with the local llama.cpp server (auto-starts llama.cpp)
+    /// Launch pi with the local server (auto-starts one)
     Pi {
         /// Directory to open in pi (defaults to current directory)
         folder: Option<PathBuf>,

@@ -1,4 +1,5 @@
 use anyhow::{bail, Result};
+use yllama_core::engine::EngineKind;
 
 /// Check whether a binary is available on PATH.
 /// Returns the path if found, or an error with install instructions.
@@ -16,41 +17,14 @@ pub fn check_binary(name: &str) -> Result<String> {
 
 fn install_instructions(bin: &str) -> String {
     match bin {
-        "llama-server" | "llama-cpp" => llama_cpp_instructions(),
+        "llama-server" | "llama-cpp" => EngineKind::LlamaCpp.engine().install_hint(),
+        "mlx_lm.server" => EngineKind::Mlx.engine().install_hint(),
         "claude" | "claude-code" => claude_code_instructions(),
         "vibe" => vibe_instructions(),
         "pi" => pi_instructions(),
         "hermes" => hermes_instructions(),
         _ => format!("Install `{bin}` and ensure it is on your PATH."),
     }
-}
-
-fn llama_cpp_instructions() -> String {
-    let (platform, install_cmd, extra) = if cfg!(target_os = "macos") {
-        (
-            "macOS",
-            "brew install llama-cpp",
-            "\n\nAlternatively, build from source:\n  \
-             git clone https://github.com/ggerganov/llama.cpp && cd llama.cpp && cargo build --release --bin llama-server\n  \
-             mv target/release/llama-server ~/.local/bin/",
-        )
-    } else if cfg!(target_os = "linux") {
-        (
-            "Linux",
-            "# apt (Debian/Ubuntu)\n  sudo apt install llama.cpp\n# or\n  # dnf (Fedora)\n  sudo dnf install llama.cpp",
-            "\n\nAlternatively, build from source:\n  \
-             git clone https://github.com/ggerganov/llama.cpp && cd llama.cpp && cargo build --release --bin llama-server\n  \
-             sudo mv target/release/llama-server /usr/local/bin/",
-        )
-    } else {
-        ("your OS", "install llama.cpp", "")
-    };
-
-    format!(
-        "llama.cpp ({platform}):\n\
-         \n  {install_cmd}\n{extra}\n\
-         \n  Verify: `llama-server --help` should display usage info."
-    )
 }
 
 fn claude_code_instructions() -> String {
@@ -147,7 +121,7 @@ mod tests {
     #[test]
     fn test_install_instructions_format() {
         // Just verify the functions don't panic
-        let _ = crate::deps::llama_cpp_instructions();
+        let _ = crate::deps::install_instructions("llama-server");
         let _ = crate::deps::claude_code_instructions();
         let _ = crate::deps::vibe_instructions();
         let _ = crate::deps::pi_instructions();

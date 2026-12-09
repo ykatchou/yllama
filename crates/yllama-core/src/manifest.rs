@@ -2,10 +2,20 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::engine::EngineKind;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub name: String,
+    /// The engine that serves this model. Entries written before engines
+    /// existed are llama.cpp GGUFs.
+    #[serde(default, skip_serializing_if = "EngineKind::is_default")]
+    pub engine: EngineKind,
+    /// For a GGUF, the file's download URL. For a directory model (MLX), the
+    /// Hugging Face repo URL (`https://huggingface.co/<owner>/<repo>`).
     pub hf_url: String,
+    /// Relative to the models directory: a `.gguf` file, or for a directory
+    /// model the directory holding its files.
     pub filename: String,
     pub downloaded: bool,
     pub size_bytes: Option<u64>,

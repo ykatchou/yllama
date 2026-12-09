@@ -4,6 +4,7 @@
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
+use crate::engine::EngineKind;
 use crate::gguf::{self, Arch};
 use crate::hf::{self, Drafter};
 use crate::manifest::{self, ModelEntry, ModelStore};
@@ -45,6 +46,7 @@ impl RemoteInspection {
         let drafter = if mtp_builtin { None } else { self.drafter };
         ModelEntry {
             name: name.to_string(),
+            engine: EngineKind::LlamaCpp,
             hf_url,
             filename: self.filename,
             downloaded: false,
@@ -166,6 +168,7 @@ pub fn local_entry(
         .len();
     Ok(ModelEntry {
         name: name.to_string(),
+        engine: EngineKind::LlamaCpp,
         hf_url: String::new(),
         filename: filename.to_string(),
         downloaded: true,

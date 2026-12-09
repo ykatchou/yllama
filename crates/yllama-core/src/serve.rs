@@ -35,7 +35,21 @@ pub fn server_args(
     reasoning: bool,
     extra: &[String],
 ) -> ServeArgs {
-    let reasoning_flag = ["--reasoning", if reasoning { "on" } else { "off" }];
+    server_args_with(store, entry, Some(reasoning), extra)
+}
+
+/// [`server_args`], with `None` leaving reasoning to llama-server's default
+/// (no `--reasoning` flag at all).
+pub fn server_args_with(
+    store: &ModelStore,
+    entry: &ModelEntry,
+    reasoning: Option<bool>,
+    extra: &[String],
+) -> ServeArgs {
+    let reasoning_flag = reasoning
+        .map(|on| ["--reasoning", if on { "on" } else { "off" }])
+        .into_iter()
+        .flatten();
     let mut args: Vec<String> = entry
         .extra_args
         .iter()

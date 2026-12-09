@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::{commands::list, config::Config, instances};
+use crate::{commands::list, config::Config, instances, server};
 
 /// `yllama status [target]` — details for one server. With no target and
 /// several servers up, falls back to the `list` table.
@@ -14,31 +14,28 @@ pub async fn run(cfg: &Config, target: Option<&str>) -> Result<()> {
 
     let client = instances::http_client();
     let health = instances::health(&client, inst).await;
-    let props: Option<serde_json::Value> =
-        match client.get(format!("{}/props", inst.url())).send().await {
-            Ok(r) if r.status().is_success() => r.json().await.ok(),
-            _ => None,
-        };
+    let info = server::server_info(inst.engine, &inst.url(), inst.model_path.as_deref()).await;
 
     let row = |k: &str, v: &str| println!("{:<9} {v}", format!("{k}:"));
     row("Model", &inst.model);
+    row("Engine", inst.engine.id());
     row("Status", &health.to_string());
     row("URL", &inst.url());
     row("PID", &inst.pid.to_string());
     if let Some(up) = inst.uptime_secs {
         row("Uptime", &instances::format_uptime(up));
     }
-    if let Some(p) = &props {
-        if let Some(ctx) = p["default_generation_settings"]["n_ctx"].as_u64() {
-            let slots = p["total_slots"].as_u64().unwrap_or(1);
-            row(
+    if let Some(ctx) = info.context_size {
+        match info.slots {
+            Some(slots) => row(
                 "Context",
                 &format!("{ctx} ({slots} slot{})", if slots == 1 { "" } else { "s" }),
-            );
+            ),
+            None => row("Context", &ctx.to_string()),
         }
-        if let Some(v) = p["modalities"]["vision"].as_bool() {
-            row("Vision", if v { "yes" } else { "no" });
-        }
+    }
+    if let Some(v) = info.vision {
+        row("Vision", if v { "yes" } else { "no" });
     }
     match (&inst.log, inst.tracked) {
         (Some(log), _) => row("Log", &log.display().to_string()),

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
-use crate::{commands::select_model, config::Config, deps, llamacpp, manifest, vibe_config};
+use crate::{config::Config, deps, server};
 
 pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -> Result<()> {
     let folder = folder.unwrap_or_else(|| std::env::current_dir().expect("no cwd"));
@@ -9,40 +9,21 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     // Check that hermes binary is available
     deps::check_binary("hermes").with_context(|| "Hermes binary not found on PATH")?;
 
-    // Ensure server is running, auto-start if needed
-    let model_name = if !llamacpp::is_running(cfg).await {
-        println!("llama-server is not running — starting it...");
-        let entries = manifest::load()?;
-        let (entry, _) = select_model::select_model(&entries)?;
-        println!("Auto-starting llama-server with model '{}'...", entry.name);
-        let model_path = manifest::model_path(&entry);
-        let mut child = llamacpp::spawn_daemon(cfg, &entry.name, &model_path, &entry.extra_args)?;
-        print!("Waiting for server to be ready...");
-        llamacpp::wait_for_ready(cfg, 60, &mut child).await?;
-        println!(" done.");
-        entry.name.clone()
-    } else {
-        // Server is already running — query live model from server
-        let base_url = format!("http://{}:{}", cfg.host, cfg.port);
-        let models = vibe_config::fetch_models(&base_url).await?;
-        let entries = manifest::load()?;
-        let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
-        manifest::resolve_running_model_name(&ids, &entries)
-            .context("no model found on running server")?
-    };
-
-    let base_url = format!("http://{}:{}", cfg.host, cfg.port);
+    // Ensure a server is running, auto-start one if needed
+    let running = server::ensure_running(cfg).await?;
+    let model_name = running.model.clone();
+    let base_url = running.base_url.clone();
 
     // Sync vibe config so the model is discoverable
     println!("Syncing configurations...");
     crate::commands::sync::run(cfg).await?;
 
-    // Update hermes config.yaml to point to local llama.cpp
+    // Update hermes config.yaml to point to the local server
     let hermes_dir = dirs::home_dir()
         .expect("no home dir")
         .join(".hermes")
         .join("config.yaml");
-    println!("Configuring Hermes to use local llama.cpp at {base_url}/v1 ...");
+    println!("Configuring Hermes to use the local server at {base_url}/v1 ...");
 
     let hermes_config = if hermes_dir.exists() {
         std::fs::read_to_string(&hermes_dir)
@@ -57,7 +38,7 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     std::fs::write(&hermes_dir, &new_config)
         .with_context(|| format!("writing {}", hermes_dir.display()))?;
 
-    // Launch hermes chat with env vars pointing to local llama.cpp
+    // Launch hermes chat with env vars pointing to the local server
     println!(
         "Launching Hermes in {} with model '{}'",
         folder.display(),
@@ -73,7 +54,7 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     anyhow::bail!("Failed to exec hermes: {err}");
 }
 
-/// Update the hermes config.yaml to point to the local llama.cpp server.
+/// Update the hermes config.yaml to point to the local server.
 /// Preserves existing config structure while updating model settings.
 fn update_hermes_config(current: &str, base_url: &str, model_name: &str) -> String {
     let mut lines: Vec<String> = Vec::new();

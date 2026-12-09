@@ -1,29 +1,36 @@
-//! Registry of running llama-server instances — one per port.
+//! Registry of running model servers — one per port, whatever their engine.
 //!
 //! Every server yllama starts gets a record in `~/.yllama/instances/<port>.json`
-//! (model name, PID, bind address, log file). The registry is only a hint: the
-//! process table is the source of truth. `discover` cross-checks every record
-//! against the live `llama-server` processes, drops records whose process is
-//! gone, and reports servers yllama never recorded (started by hand, or by an
-//! older yllama that used a single PID file) as untracked.
+//! (engine, model name, PID, bind address, log file). The registry is only a
+//! hint: the process table is the source of truth. `discover` cross-checks
+//! every record against the live server processes of every engine, drops
+//! records whose process is gone, and reports servers yllama never recorded
+//! (started by hand, or by an older yllama that used a single PID file) as
+//! untracked.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
+use yllama_core::engine::EngineKind;
+
 use crate::config::{yllama_dir, Config};
-use crate::{llamacpp, manifest};
+use crate::{manifest, server};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
     pub pid: u32,
+    /// Records written before engines existed are llama.cpp servers.
+    #[serde(default)]
+    pub engine: EngineKind,
     pub host: String,
     pub port: u16,
     /// Manifest name of the model being served.
     pub model: String,
     pub model_path: PathBuf,
-    /// Flags passed to llama-server on top of `-m/--host/--port/-t`.
+    /// The server's command line, program excluded. (Older records hold
+    /// only the flags passed on top of `-m/--host/--port/-t`.)
     #[serde(default)]
     pub args: Vec<String>,
     /// `None` for a foreground server, whose output goes to the terminal.
@@ -31,13 +38,16 @@ pub struct Record {
     pub log: Option<PathBuf>,
 }
 
-/// A running llama-server, as seen by `yllama list`.
+/// A running server, as seen by `yllama list`.
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub pid: u32,
+    pub engine: EngineKind,
     pub host: String,
     pub port: u16,
     pub model: String,
+    /// The model's file or directory, when known.
+    pub model_path: Option<PathBuf>,
     pub args: Vec<String>,
     pub log: Option<PathBuf>,
     /// Seconds since the process started, from `ps`.
@@ -87,11 +97,13 @@ fn load_records() -> Vec<Record> {
         .collect()
 }
 
-/// A llama-server process found in the process table.
+/// A server process found in the process table.
 #[derive(Debug, Clone, PartialEq)]
 struct Proc {
     pid: u32,
+    engine: EngineKind,
     uptime_secs: Option<u64>,
+    /// Server arguments, program (and interpreter) excluded.
     args: Vec<String>,
 }
 
@@ -113,28 +125,24 @@ fn parse_etime(s: &str) -> Option<u64> {
     Some(days * 86_400 + h * 3_600 + m * 60 + sec)
 }
 
-/// Parse `ps -axo pid=,etime=,command=` output, keeping the processes whose
-/// executable is `server_bin`.
-fn parse_ps(output: &str, server_bin: &str) -> Vec<Proc> {
-    let bin_name = Path::new(server_bin)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| server_bin.to_string());
+/// Parse `ps -axo pid=,etime=,command=` output, keeping the processes one
+/// of `engines` (engine, configured executable) recognises as its server.
+fn parse_ps(output: &str, engines: &[(EngineKind, String)]) -> Vec<Proc> {
     output
         .lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let pid = fields.next()?.parse().ok()?;
             let etime = fields.next()?;
-            let exe = fields.next()?;
-            let exe_name = Path::new(exe).file_name()?.to_string_lossy();
-            if exe_name != bin_name {
-                return None;
-            }
-            Some(Proc {
-                pid,
-                uptime_secs: parse_etime(etime),
-                args: fields.map(str::to_string).collect(),
+            let argv: Vec<String> = fields.map(str::to_string).collect();
+            engines.iter().find_map(|(kind, bin)| {
+                let start = kind.engine().match_process(&argv, bin)?;
+                Some(Proc {
+                    pid,
+                    engine: *kind,
+                    uptime_secs: parse_etime(etime),
+                    args: argv[start..].to_vec(),
+                })
             })
         })
         .collect()
@@ -147,35 +155,37 @@ fn scan_processes(cfg: &Config) -> Vec<Proc> {
     else {
         return vec![];
     };
-    parse_ps(&String::from_utf8_lossy(&out.stdout), &cfg.server_bin)
-}
-
-/// The value following `-m` / `--model` on a llama-server command line.
-fn model_arg(args: &[String]) -> Option<&str> {
-    args.iter()
-        .position(|a| a == "-m" || a == "--model")
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
+    let engines: Vec<(EngineKind, String)> =
+        EngineKind::ALL.iter().map(|&k| (k, cfg.bin(k))).collect();
+    parse_ps(&String::from_utf8_lossy(&out.stdout), &engines)
 }
 
 /// Best-effort model name for a server yllama didn't record: the manifest
-/// name when the `-m` file is one of ours, the file stem otherwise.
-fn guess_model_name(args: &[String], entries: &[manifest::ModelEntry]) -> String {
-    let Some(path) = model_arg(args) else {
-        return "?".to_string();
+/// name when the model path is one of ours, the file stem otherwise.
+fn guess_model(
+    engine: EngineKind,
+    args: &[String],
+    entries: &[manifest::ModelEntry],
+) -> (String, Option<PathBuf>) {
+    let Some(path) = engine.engine().model_arg(args) else {
+        return ("?".to_string(), None);
     };
-    let file = Path::new(path)
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string());
-    entries
+    let path = PathBuf::from(path);
+    let name = entries
         .iter()
-        .find(|e| e.filename == file)
+        .find(|e| e.engine == engine && path.ends_with(&e.filename))
         .map(|e| e.name.clone())
-        .unwrap_or_else(|| file.trim_end_matches(".gguf").to_string())
+        .unwrap_or_else(|| {
+            let file = path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            file.trim_end_matches(".gguf").to_string()
+        });
+    (name, Some(path))
 }
 
-/// Every llama-server currently running, sorted by port. Prunes registry
+/// Every server currently running, sorted by port. Prunes registry
 /// records whose process has exited.
 pub fn discover(cfg: &Config) -> Vec<Instance> {
     let procs = scan_processes(cfg);
@@ -183,14 +193,16 @@ pub fn discover(cfg: &Config) -> Vec<Instance> {
     let mut out = Vec::new();
 
     for rec in load_records() {
-        // The PID must still be a llama-server: a dead PID, or one the OS has
+        // The PID must still be a server: a dead PID, or one the OS has
         // since handed to an unrelated process, means the record is stale.
         match procs.iter().find(|p| p.pid == rec.pid) {
             Some(p) => out.push(Instance {
                 pid: rec.pid,
+                engine: p.engine,
                 host: rec.host,
                 port: rec.port,
                 model: rec.model,
+                model_path: Some(rec.model_path),
                 args: rec.args,
                 log: rec.log,
                 uptime_secs: p.uptime_secs,
@@ -204,12 +216,15 @@ pub fn discover(cfg: &Config) -> Vec<Instance> {
         if out.iter().any(|i| i.pid == p.pid) {
             continue;
         }
-        let eff = llamacpp::effective_config(cfg, &p.args);
+        let eff = server::effective_config(cfg, p.engine, &p.args);
+        let (model, model_path) = guess_model(p.engine, &p.args, &entries);
         out.push(Instance {
             pid: p.pid,
+            engine: p.engine,
             host: eff.host,
             port: eff.port,
-            model: guess_model_name(&p.args, &entries),
+            model,
+            model_path,
             args: p.args,
             log: None,
             uptime_secs: p.uptime_secs,
@@ -231,10 +246,10 @@ pub fn on_port(cfg: &Config, port: u16) -> Option<Instance> {
 pub fn select<'a>(instances: &'a [Instance], target: Option<&str>) -> Result<&'a Instance> {
     let Some(target) = target else {
         return match instances {
-            [] => bail!("No llama-server is running. Start one with `yllama serve <model>`."),
+            [] => bail!("No server is running. Start one with `yllama serve <model>`."),
             [one] => Ok(one),
             many => bail!(
-                "{} llama-servers are running — say which one (port or model name):\n{}",
+                "{} servers are running — say which one (port or model name):\n{}",
                 many.len(),
                 many.iter()
                     .map(|i| format!("  {}  {}", i.port, i.model))
@@ -251,12 +266,12 @@ pub fn select<'a>(instances: &'a [Instance], target: Option<&str>) -> Result<&'a
         if let Some(i) = instances.iter().find(|i| i.pid == n) {
             return Ok(i);
         }
-        bail!("No llama-server on port {n} (nor with PID {n}). See `yllama list`.");
+        bail!("No server on port {n} (nor with PID {n}). See `yllama list`.");
     }
 
     let matches: Vec<&Instance> = instances.iter().filter(|i| i.model == target).collect();
     match matches.as_slice() {
-        [] => bail!("No running llama-server is serving '{target}'. See `yllama list`."),
+        [] => bail!("No running server is serving '{target}'. See `yllama list`."),
         [one] => Ok(one),
         many => bail!(
             "'{target}' is running on several ports ({}) — pick one by port.",
@@ -268,7 +283,7 @@ pub fn select<'a>(instances: &'a [Instance], target: Option<&str>) -> Result<&'a
     }
 }
 
-/// What the server's `/health` endpoint says.
+/// What the server's readiness endpoint says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
     Ready,
@@ -298,7 +313,8 @@ pub fn http_client() -> reqwest::Client {
 }
 
 pub async fn health(client: &reqwest::Client, inst: &Instance) -> Health {
-    match client.get(format!("{}/health", inst.url())).send().await {
+    let path = inst.engine.engine().ready_path();
+    match client.get(format!("{}{path}", inst.url())).send().await {
         Ok(r) if r.status().is_success() => Health::Ready,
         Ok(r) if r.status().as_u16() == 503 => Health::Loading,
         Ok(r) => Health::Error(r.status().as_u16()),
@@ -327,9 +343,11 @@ mod tests {
     fn inst(port: u16, pid: u32, model: &str) -> Instance {
         Instance {
             pid,
+            engine: EngineKind::LlamaCpp,
             host: "127.0.0.1".into(),
             port,
             model: model.into(),
+            model_path: None,
             args: vec![],
             log: None,
             uptime_secs: None,
@@ -345,31 +363,61 @@ mod tests {
         assert_eq!(parse_etime("garbage"), None);
     }
 
+    fn engines() -> Vec<(EngineKind, String)> {
+        EngineKind::ALL
+            .iter()
+            .map(|&k| (k, k.engine().default_bin().to_string()))
+            .collect()
+    }
+
     #[test]
     fn ps_keeps_only_server_processes() {
         let ps = " 3835 13:56:28 llama-server -m /m/a.gguf --port 4201\n\
                    4000    00:10 /opt/homebrew/bin/llama-server -m /m/b.gguf\n\
                    4001    00:10 grep llama-server\n\
-                   4002    00:10 /usr/bin/llama-server-helper x\n";
-        let procs = parse_ps(ps, "llama-server");
+                   4002    00:10 /usr/bin/llama-server-helper x\n\
+                   4003    01:00 /usr/bin/python3 /u/.local/bin/mlx_lm.server --model /m/q --port 4202\n";
+        let procs = parse_ps(ps, &engines());
         assert_eq!(
-            procs.iter().map(|p| p.pid).collect::<Vec<_>>(),
-            [3835, 4000]
+            procs.iter().map(|p| (p.pid, p.engine)).collect::<Vec<_>>(),
+            [
+                (3835, EngineKind::LlamaCpp),
+                (4000, EngineKind::LlamaCpp),
+                (4003, EngineKind::Mlx)
+            ]
         );
         assert_eq!(procs[0].args, ["-m", "/m/a.gguf", "--port", "4201"]);
         assert_eq!(procs[0].uptime_secs, Some(13 * 3600 + 56 * 60 + 28));
+        assert_eq!(procs[2].args, ["--model", "/m/q", "--port", "4202"]);
         // A configured absolute path matches on the binary name.
-        assert_eq!(parse_ps(ps, "/usr/local/bin/llama-server").len(), 2);
+        let custom = [(
+            EngineKind::LlamaCpp,
+            "/usr/local/bin/llama-server".to_string(),
+        )];
+        assert_eq!(parse_ps(ps, &custom).len(), 2);
     }
 
     #[test]
-    fn untracked_model_name_from_m_flag() {
+    fn untracked_model_name_from_model_flag() {
         let args: Vec<String> = ["-m", "/x/Voxtral-Q4.gguf", "--port", "1"]
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(guess_model_name(&args, &[]), "Voxtral-Q4");
-        assert_eq!(guess_model_name(&[], &[]), "?");
+        let (name, path) = guess_model(EngineKind::LlamaCpp, &args, &[]);
+        assert_eq!(name, "Voxtral-Q4");
+        assert_eq!(path, Some(PathBuf::from("/x/Voxtral-Q4.gguf")));
+        assert_eq!(guess_model(EngineKind::LlamaCpp, &[], &[]).0, "?");
+
+        let entry: manifest::ModelEntry = serde_json::from_value(serde_json::json!({
+            "name": "qwen-mlx", "engine": "mlx", "hf_url": "",
+            "filename": "mlx/Qwen-4bit", "downloaded": true, "size_bytes": 1,
+        }))
+        .unwrap();
+        let args: Vec<String> = ["--model", "/home/.yllama/models/mlx/Qwen-4bit"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(guess_model(EngineKind::Mlx, &args, &[entry]).0, "qwen-mlx");
     }
 
     #[test]
