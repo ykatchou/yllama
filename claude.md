@@ -10,6 +10,7 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
 ### Model Management
 - `yllama models add <url>`: Register a HuggingFace GGUF URL.
 - `yllama models add <path.gguf> [--link|--copy]`: Register a GGUF already on disk (`--link` symlinks it, the default; `--copy` duplicates it into `~/.yllama/models`).
+- `yllama models add <owner/repo|dir> [--engine omlx|mlx]`: Register an MLX checkpoint (a repo tagged `mlx`, or a local directory with `config.json` + `*.safetensors`). It is stored as a directory in `~/.yllama/models/mlx/<name>/` and served by oMLX by default (`--engine mlx` for `mlx_lm.server`).
 - `yllama models download <name>`: Download a registered model.
 - `yllama models list`: List all registered models.
 - `models add` refuses a GGUF with no `general.architecture` metadata: llama.cpp can't

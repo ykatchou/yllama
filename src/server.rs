@@ -31,6 +31,8 @@ pub struct Plan {
     /// The configuration with the bind address the server will really use.
     pub cfg: Config,
     pub notes: Vec<ServeNote>,
+    /// Engine-specific remarks.
+    pub hints: Vec<String>,
 }
 
 /// The command line for serving `entry` on `cfg`'s address. `extra` holds
@@ -72,12 +74,16 @@ pub fn plan(
         cfg: effective_config(cfg, entry.engine, &launch.args),
         args: launch.args,
         notes: launch.notes,
+        hints: launch.hints,
     })
 }
 
 /// Tell the user about the features an engine switched on by itself.
-pub fn print_notes(notes: &[ServeNote]) {
-    for note in notes {
+pub fn print_notes(plan: &Plan) {
+    for hint in &plan.hints {
+        println!("{hint}");
+    }
+    for note in &plan.notes {
         match note {
             ServeNote::MtpBuiltin => {
                 println!("MTP: built-in heads detected — enabling draft-mtp speculative decoding.")
@@ -362,6 +368,13 @@ pub struct Running {
 }
 
 impl Running {
+    /// The model id requests must carry (see [`Engine::request_model`]).
+    pub fn request_model(&self) -> String {
+        self.engine
+            .engine()
+            .request_model(&self.model, self.model_path.as_deref())
+    }
+
     pub async fn info(&self) -> ServerInfo {
         server_info(self.engine, &self.base_url, self.model_path.as_deref()).await
     }
@@ -400,7 +413,7 @@ pub async fn ensure_running(cfg: &Config) -> Result<Running> {
     let entries = manifest::load()?;
     let (entry, _) = select_model::select_model(&entries)?;
     let plan = plan(cfg, &entry, None, &[])?;
-    print_notes(&plan.notes);
+    print_notes(&plan);
     println!(
         "Auto-starting {} ({}) with model '{}'...",
         plan.bin, plan.engine, entry.name

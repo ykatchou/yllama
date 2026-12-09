@@ -17,9 +17,11 @@ use crate::serve::ServeNote;
 
 mod llamacpp;
 mod mlx;
+mod omlx;
 
 pub use llamacpp::LlamaCpp;
 pub use mlx::Mlx;
+pub use omlx::Omlx;
 
 /// Which engine serves a model. Stored in the manifest and the instance
 /// records; entries written before engines existed are llama.cpp.
@@ -30,16 +32,19 @@ pub enum EngineKind {
     LlamaCpp,
     #[serde(rename = "mlx")]
     Mlx,
+    #[serde(rename = "omlx")]
+    Omlx,
 }
 
 impl EngineKind {
-    pub const ALL: [EngineKind; 2] = [EngineKind::LlamaCpp, EngineKind::Mlx];
+    pub const ALL: [EngineKind; 3] = [EngineKind::LlamaCpp, EngineKind::Mlx, EngineKind::Omlx];
 
     /// The id used in the manifest, the config file and on the command line.
     pub fn id(self) -> &'static str {
         match self {
             EngineKind::LlamaCpp => "llama.cpp",
             EngineKind::Mlx => "mlx",
+            EngineKind::Omlx => "omlx",
         }
     }
 
@@ -47,6 +52,7 @@ impl EngineKind {
         match self {
             EngineKind::LlamaCpp => &LlamaCpp,
             EngineKind::Mlx => &Mlx,
+            EngineKind::Omlx => &Omlx,
         }
     }
 
@@ -70,6 +76,7 @@ impl FromStr for EngineKind {
         match s.to_ascii_lowercase().as_str() {
             "llama.cpp" | "llamacpp" | "llama-cpp" | "llama" => Ok(EngineKind::LlamaCpp),
             "mlx" | "mlx-lm" | "mlx_lm" => Ok(EngineKind::Mlx),
+            "omlx" => Ok(EngineKind::Omlx),
             _ => anyhow::bail!(
                 "unknown engine '{s}' (expected one of: {})",
                 EngineKind::ALL.map(EngineKind::id).join(", ")
@@ -109,6 +116,8 @@ pub struct LaunchSpec<'a> {
 pub struct Launch {
     pub args: Vec<String>,
     pub notes: Vec<ServeNote>,
+    /// Engine-specific remarks, printed as is.
+    pub hints: Vec<String>,
 }
 
 /// What a running server says about itself, the same shape for every engine.
@@ -169,6 +178,13 @@ pub trait Engine: Sync {
     fn match_process(&self, argv: &[String], bin: &str) -> Option<usize> {
         let exe = argv.first()?;
         (basename(exe) == basename(bin)).then_some(1)
+    }
+
+    /// The model id clients must send in requests to this server. `name` is
+    /// the manifest name, `model` the model's file or directory. llama.cpp
+    /// serves one model and ignores the id; multi-model servers route on it.
+    fn request_model(&self, name: &str, _model: Option<&Path>) -> String {
+        name.to_string()
     }
 
     /// The model path in a server's arguments.

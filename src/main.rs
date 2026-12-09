@@ -323,11 +323,13 @@ EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
 enum ModelsSubcommand {
     /// List all registered models and their download status
     List,
-    /// Register a HuggingFace GGUF URL, a local .gguf file, or search by name
+    /// Register a HuggingFace GGUF URL, an MLX repo, a local .gguf file or
+    /// checkpoint directory, or search by name
     Add {
         /// HuggingFace URL (e.g. 'https://huggingface.co/owner/repo/blob/main/model.gguf'),
-        /// owner/repo shorthand (auto-discovers GGUF files),
-        /// path to a .gguf file already on disk, or
+        /// owner/repo shorthand (auto-discovers GGUF files; an MLX repo is
+        /// downloaded whole and served by oMLX),
+        /// path to a .gguf file or MLX checkpoint directory already on disk, or
         /// free-text search query (e.g. 'gemma')
         url: String,
         /// Short name for this model (derived from filename if omitted)
@@ -345,6 +347,11 @@ enum ModelsSubcommand {
         /// leaving the file where it is (default)
         #[arg(long)]
         link: bool,
+        /// Engine that serves the model: llama.cpp (GGUF), omlx or mlx
+        /// (MLX checkpoint directory). Default: llama.cpp for GGUFs, omlx
+        /// for MLX repos and directories
+        #[arg(long)]
+        engine: Option<yllama_core::engine::EngineKind>,
     },
     /// Download a registered model with a progress bar
     Download {
@@ -428,9 +435,11 @@ async fn main() -> Result<()> {
                 download,
                 copy,
                 link,
+                engine,
             } => {
                 let local_mode = commands::models::add::LocalMode::from_flags(copy, link)?;
-                commands::models::add::run(&url, name.as_deref(), download, local_mode).await?;
+                commands::models::add::run(&url, name.as_deref(), download, local_mode, engine)
+                    .await?;
             }
             ModelsSubcommand::Download { name } => {
                 commands::models::download::run(&name).await?;

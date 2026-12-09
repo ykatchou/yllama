@@ -7,6 +7,7 @@ use crate::commands::models::hf_search;
 use crate::manifest;
 use dialoguer::{theme::ColorfulTheme, Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
+use yllama_core::engine::{EngineKind, ModelLayout};
 use yllama_core::{gguf, hf, registry};
 
 /// How a GGUF already on disk is brought into `~/.yllama/models/`.
@@ -59,12 +60,68 @@ fn local_gguf_path(input: &str) -> Option<PathBuf> {
 
 use hf::{hf_repo_model_id, is_model_id};
 
+/// The engine a directory model gets when `--engine` names none: oMLX, the
+/// fastest MLX server and the one that speaks the Anthropic API.
+const DEFAULT_DIRECTORY_ENGINE: EngineKind = EngineKind::Omlx;
+
 pub async fn run(
     input: &str,
     name_override: Option<&str>,
     download_flag: bool,
     local_mode: Option<LocalMode>,
+    engine: Option<EngineKind>,
 ) -> Result<()> {
+    let wants_directory = engine.is_some_and(|e| e.engine().layout() == ModelLayout::Directory);
+    if let Some(e) = engine.filter(|e| !wants_directory && *e != EngineKind::LlamaCpp) {
+        bail!("--engine {e} is not supported here");
+    }
+
+    // A checkpoint directory already on disk.
+    let local_dir = expand_tilde(input);
+    let looks_like_path = ["/", ".", "~"].iter().any(|p| input.starts_with(p));
+    if !input.starts_with("http")
+        && local_dir.is_dir()
+        && (looks_like_path || registry::is_model_dir(&local_dir))
+    {
+        if engine == Some(EngineKind::LlamaCpp) {
+            bail!("llama.cpp serves .gguf files, not directories (got: {input})");
+        }
+        if local_mode == Some(LocalMode::Copy) {
+            bail!("--copy is only for .gguf files; directories are always linked.");
+        }
+        return add_local_dir(
+            &local_dir,
+            name_override,
+            engine.unwrap_or(DEFAULT_DIRECTORY_ENGINE),
+        );
+    }
+
+    // A Hugging Face repo that holds an MLX checkpoint (or any repo, when
+    // the engine asks for a directory).
+    let repo_id = hf_repo_model_id(input).or_else(|| is_model_id(input).then(|| input.to_string()));
+    if let Some(repo_id) = &repo_id {
+        if engine != Some(EngineKind::LlamaCpp) {
+            if let Some(info) = hf::repo_info(repo_id).await? {
+                if wants_directory || info.is_mlx() {
+                    return add_directory_repo(
+                        repo_id,
+                        &info,
+                        name_override,
+                        engine.unwrap_or(DEFAULT_DIRECTORY_ENGINE),
+                        download_flag,
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+    if let Some(e) = engine.filter(|_| wants_directory) {
+        bail!(
+            "--engine {e} expects a Hugging Face repo (owner/repo) or a checkpoint \
+             directory (got: {input})"
+        );
+    }
+
     match (local_gguf_path(input), local_mode) {
         (Some(path), mode) => {
             return add_local(&path, name_override, mode.unwrap_or(LocalMode::Link)).await
@@ -197,6 +254,86 @@ pub async fn run(
     download::run(&name).await?;
     println!("\nModel '{name}' is ready. Run `yllama serve` to start inference.");
 
+    Ok(())
+}
+
+/// Register a Hugging Face repo as a directory model and download it.
+async fn add_directory_repo(
+    repo_id: &str,
+    info: &hf::RepoInfo,
+    name_override: Option<&str>,
+    engine: EngineKind,
+    download_flag: bool,
+) -> Result<()> {
+    let name = name_override
+        .map(str::to_string)
+        .unwrap_or_else(|| repo_id.rsplit('/').next().unwrap_or(repo_id).to_string());
+    if manifest::find(&manifest::load()?, &name).is_none() {
+        registry::register(
+            &manifest::store(),
+            registry::directory_entry(&name, repo_id, engine),
+        )?;
+        println!(
+            "Added model '{name}' ({engine}, {} files, {}).",
+            info.model_files().len(),
+            manifest::format_bytes(info.total_size())
+        );
+    } else {
+        println!("Model '{name}' already registered.");
+    }
+    if download_flag {
+        println!("Downloading '{name}' now…\n");
+        download::run(&name).await?;
+        println!("\nModel '{name}' is ready. Run `yllama serve {name}` to start inference.");
+    } else {
+        println!("Run `yllama models download {name}` to download it.");
+    }
+    Ok(())
+}
+
+/// Register a checkpoint directory already on disk, linked into the models
+/// directory under the model's name.
+fn add_local_dir(src: &Path, name_override: Option<&str>, engine: EngineKind) -> Result<()> {
+    let src = src
+        .canonicalize()
+        .with_context(|| format!("resolving {}", src.display()))?;
+    if !registry::is_model_dir(&src) {
+        bail!(
+            "{} holds no model checkpoint (config.json and *.safetensors).",
+            src.display()
+        );
+    }
+    let name = match name_override {
+        Some(n) => n.to_string(),
+        None => src
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .ok_or_else(|| anyhow::anyhow!("Cannot derive a name from {}", src.display()))?,
+    };
+    let mut entry = registry::directory_entry(&name, "", engine);
+    entry.hf_url = String::new();
+    entry.downloaded = true;
+    entry.size_bytes = Some(registry::disk_size(&src));
+    entry.local_source = Some(src.display().to_string());
+
+    let dest = manifest::models_dir().join(&entry.filename);
+    if std::fs::symlink_metadata(&dest).is_ok() {
+        bail!(
+            "{} already exists. Pick another name with --name.",
+            dest.display()
+        );
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let size = entry.size_bytes.unwrap_or(0);
+    registry::register(&manifest::store(), entry)?;
+    link_into_models_dir(&src, &dest)?;
+    println!("Linked {} -> {}", dest.display(), src.display());
+    println!(
+        "\nAdded model '{name}' ({engine}, {}). Run `yllama serve {name}` to start inference.",
+        manifest::format_bytes(size)
+    );
     Ok(())
 }
 

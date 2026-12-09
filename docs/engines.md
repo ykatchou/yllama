@@ -1,8 +1,19 @@
 # Moteurs d'inférence multiples : llama.cpp, MLX, Basalt, Strata
 
-Statut : étape 1 faite (trait `Engine` dans `yllama-core/src/engine/`, llama.cpp + MLX côté
-lancement, `src/server.rs` générique). Il reste, pour MLX : `models add`/`download` d'un repo MLX
-(layout répertoire).
+Statut : trait `Engine` dans `yllama-core/src/engine/` avec trois moteurs (llama.cpp, mlx-lm, oMLX),
+`src/server.rs` générique. `models add <owner/repo|dossier>` enregistre un checkpoint MLX (repo taggé
+`mlx`) dans `~/.yllama/models/mlx/<nom>/`, servi par oMLX par défaut. Le benchmark Qwen4-35B-A3B
+llama.cpp vs oMLX n'a pas encore été fait sur le M1 Pro (il manque de la place disque).
+
+Notes oMLX (lues dans le code v0.8.6rc1) :
+- `omlx serve --model-dir <dossier> --host --port --headless` ; l'id d'un modèle est le nom de son
+  sous-dossier : yllama le passe dans les requêtes (`Engine::request_model`).
+- `/health` répond 503 pendant le préchargement, 200 ensuite. Le modèle se charge à la première requête.
+- Le processus se renomme `omlx-server` (`setproctitle`), donc ses arguments disparaissent de `ps`.
+- MTP (`mtp_enabled`), thinking (`enable_thinking`) et contexte se règlent par modèle dans
+  `~/.omlx/model_settings.json`, pas en ligne de commande. Le MTP est désactivé par défaut.
+- La table n-gram de Qwen4 passe sur SSD (`qwen4_ple_ssd_offload`) automatiquement quand elle ne
+  tient pas en mémoire.
 
 ## 1. Les moteurs candidats
 

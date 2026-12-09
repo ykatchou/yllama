@@ -67,6 +67,89 @@ pub async fn list_gguf_files(model_id: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// What the Hugging Face API says about a repo: enough to tell an MLX
+/// checkpoint from a GGUF one, and every file in it with its size.
+#[derive(Debug, Clone, Default)]
+pub struct RepoInfo {
+    pub library_name: Option<String>,
+    pub tags: Vec<String>,
+    pub files: Vec<HfFile>,
+}
+
+impl RepoInfo {
+    /// An MLX checkpoint: tagged `mlx` (which every MLX conversion tool
+    /// does), holding safetensors and no GGUF. Plain Hugging Face weights
+    /// lack the tag, so they still go through the GGUF lookup.
+    pub fn is_mlx(&self) -> bool {
+        let tagged =
+            self.library_name.as_deref() == Some("mlx") || self.tags.iter().any(|t| t == "mlx");
+        tagged
+            && self.files.iter().any(|f| f.path.ends_with(".safetensors"))
+            && !self.files.iter().any(|f| f.path.ends_with(".gguf"))
+    }
+
+    /// The files a directory model needs: everything but the model card,
+    /// git metadata and pictures.
+    pub fn model_files(&self) -> Vec<&HfFile> {
+        self.files
+            .iter()
+            .filter(|f| {
+                let lower = f.path.to_ascii_lowercase();
+                !(lower.ends_with(".md")
+                    || lower == ".gitattributes"
+                    || [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"]
+                        .iter()
+                        .any(|ext| lower.ends_with(ext)))
+            })
+            .collect()
+    }
+
+    pub fn total_size(&self) -> u64 {
+        self.model_files().iter().filter_map(|f| f.size).sum()
+    }
+}
+
+/// Fetch a repo's metadata and file list. `None` if the repo is not found.
+pub async fn repo_info(model_id: &str) -> Result<Option<RepoInfo>> {
+    #[derive(Deserialize)]
+    struct Sibling {
+        rfilename: String,
+        #[serde(default)]
+        size: Option<u64>,
+    }
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        library_name: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        siblings: Vec<Sibling>,
+    }
+    let url = format!("https://huggingface.co/api/models/{model_id}");
+    let response = client()?
+        .get(&url)
+        .query(&[("blobs", "true")])
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Ok(None);
+    }
+    let raw: Raw = response.json().await?;
+    Ok(Some(RepoInfo {
+        library_name: raw.library_name,
+        tags: raw.tags,
+        files: raw
+            .siblings
+            .into_iter()
+            .map(|s| HfFile {
+                path: s.rfilename,
+                size: s.size,
+            })
+            .collect(),
+    }))
+}
+
 /// Where the GGUF files for a model id live.
 #[derive(Debug, Clone)]
 pub enum GgufRepo {
@@ -286,6 +369,49 @@ pub fn is_secondary_split(filename: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn repo(library: Option<&str>, tags: &[&str], files: &[&str]) -> RepoInfo {
+        RepoInfo {
+            library_name: library.map(str::to_string),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            files: files
+                .iter()
+                .map(|f| HfFile {
+                    path: f.to_string(),
+                    size: Some(10),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn mlx_repo_detection() {
+        let files = ["config.json", "model.safetensors", "README.md"];
+        assert!(repo(Some("mlx"), &[], &files).is_mlx());
+        assert!(repo(None, &["mlx", "qwen4"], &files).is_mlx());
+        // Original weights: safetensors but no mlx tag.
+        assert!(!repo(Some("transformers"), &[], &files).is_mlx());
+        // A GGUF repo that happens to carry the tag.
+        assert!(!repo(Some("mlx"), &[], &["config.json", "m.gguf"]).is_mlx());
+    }
+
+    #[test]
+    fn model_files_skip_card_and_pictures() {
+        let r = repo(
+            Some("mlx"),
+            &[],
+            &[
+                "README.md",
+                ".gitattributes",
+                "logo.PNG",
+                "config.json",
+                "ngram/table.safetensors",
+            ],
+        );
+        let kept: Vec<&str> = r.model_files().iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(kept, ["config.json", "ngram/table.safetensors"]);
+        assert_eq!(r.total_size(), 20);
+    }
 
     #[test]
     fn repo_id_parsed_from_resolve_url() {

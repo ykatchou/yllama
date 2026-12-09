@@ -39,6 +39,7 @@ impl Engine for LlamaCpp {
         Launch {
             args,
             notes: merged.notes,
+            hints: vec![],
         }
     }
 

@@ -16,7 +16,7 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
 
     // Ensure a server is running, auto-start one if needed
     let running = server::ensure_running(cfg).await?;
-    let model_name = running.model.clone();
+    let model_name = running.request_model();
     let base_url = running.base_url.clone();
 
     // Sync vibe config so the model is discoverable

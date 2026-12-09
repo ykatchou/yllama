@@ -100,7 +100,7 @@ pub async fn run(
         Some(thinking != ReasoningLevel::Off),
         cli_extra_args,
     )?;
-    server::print_notes(&plan.notes);
+    server::print_notes(&plan);
 
     // The model's own `extra_args` can carry `--host`/`--port` too, so
     // re-probe if that moved the target.

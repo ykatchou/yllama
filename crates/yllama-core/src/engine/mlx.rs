@@ -82,6 +82,7 @@ impl Engine for Mlx {
         Launch {
             args,
             notes: vec![],
+            hints: vec![],
         }
     }
 
@@ -98,6 +99,12 @@ impl Engine for Mlx {
             }
         }
         None
+    }
+
+    /// mlx_lm.server loads whatever a request names that isn't the model it
+    /// holds (an HF repo id, a path): naming the served path keeps it on it.
+    fn request_model(&self, name: &str, model: Option<&Path>) -> String {
+        model.map_or_else(|| name.to_string(), |m| m.to_string_lossy().into_owned())
     }
 
     fn model_arg<'a>(&self, args: &'a [String]) -> Option<&'a str> {

@@ -189,6 +189,63 @@ pub fn local_entry(
     })
 }
 
+/// Where a directory model lives inside the models directory.
+pub fn directory_filename(name: &str) -> String {
+    format!("mlx/{name}")
+}
+
+/// Manifest entry for a directory model (an MLX checkpoint) to download from
+/// the Hugging Face repo `repo_id`. The directory is named after the model,
+/// which is also the id multi-model servers (oMLX) know it by.
+pub fn directory_entry(name: &str, repo_id: &str, engine: EngineKind) -> ModelEntry {
+    ModelEntry {
+        name: name.to_string(),
+        engine,
+        hf_url: format!("https://huggingface.co/{repo_id}"),
+        filename: directory_filename(name),
+        downloaded: false,
+        size_bytes: None,
+        extra_args: vec![],
+        default_model: None,
+        // MTP and vision are GGUF probes; directory engines read the
+        // checkpoint themselves.
+        mtp_checked: true,
+        mtp_builtin: false,
+        draft_url: None,
+        draft_filename: None,
+        draft_spec_type: None,
+        draft_downloaded: false,
+        vision_checked: true,
+        mmproj_url: None,
+        mmproj_filename: None,
+        mmproj_downloaded: false,
+        local_source: None,
+    }
+}
+
+/// Size of a file, or of every file under a directory.
+pub fn disk_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    std::fs::read_dir(path)
+        .map(|entries| entries.flatten().map(|e| disk_size(&e.path())).sum())
+        .unwrap_or(0)
+}
+
+/// Whether `dir` looks like a model checkpoint (`config.json` + safetensors).
+pub fn is_model_dir(dir: &Path) -> bool {
+    dir.join("config.json").is_file()
+        && std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "safetensors"))
+        })
+}
+
 /// Find the multimodal projector that sits next to a locally-added GGUF.
 /// VLM repos downloaded by hand (git clone, hf CLI) keep `mmproj-*.gguf` in
 /// the same directory as the weights, and it is the only marker that the file
@@ -234,9 +291,14 @@ pub fn delete(store: &ModelStore, name: &str) -> Result<DeleteReport> {
     };
 
     let mut remove = |path: PathBuf| -> Result<()> {
-        // `symlink_metadata` so a link whose target is gone still gets cleaned up.
-        if std::fs::symlink_metadata(&path).is_ok() {
-            std::fs::remove_file(&path)?;
+        // `symlink_metadata` so a link whose target is gone still gets cleaned
+        // up, and a linked directory loses the link, never its contents.
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if meta.is_dir() {
+                std::fs::remove_dir_all(&path)?;
+            } else {
+                std::fs::remove_file(&path)?;
+            }
             report.removed.push(path);
         }
         Ok(())

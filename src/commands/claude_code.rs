@@ -16,14 +16,14 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     if !running.engine.engine().speaks_anthropic() {
         bail!(
             "The {} server on {} doesn't speak the Anthropic Messages API that \
-             Claude Code needs. Serve a model with an engine that does (llama.cpp), \
+             Claude Code needs. Serve a model with an engine that does (llama.cpp, omlx), \
              or put a LiteLLM proxy in front of it (`yllama litellm` writes its config).",
             running.engine,
             running.base_url
         );
     }
     let base_url = running.base_url.clone();
-    let model_name = running.model.clone();
+    let model_name = running.request_model();
 
     // Sync vibe config so Claude Code can discover the model
     println!("Syncing configurations...");

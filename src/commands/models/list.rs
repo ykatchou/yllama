@@ -20,14 +20,15 @@ pub fn run() -> Result<()> {
     let default_w = 9usize; // "*default" or " " padding
     let spec_w = 16usize;
     let vision_w = 9usize;
+    let engine_w = 9usize;
 
     println!(
-        "{:<name_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  SOURCE",
-        "NAME", "STATUS", "SIZE", "DEFAULT", "SPEC-DECODE", "VISION",
+        "{:<name_w$}  {:<engine_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  SOURCE",
+        "NAME", "ENGINE", "STATUS", "SIZE", "DEFAULT", "SPEC-DECODE", "VISION",
     );
     println!(
         "{}",
-        "-".repeat(name_w + status_w + size_w + default_w + spec_w + vision_w + 18)
+        "-".repeat(name_w + engine_w + status_w + size_w + default_w + spec_w + vision_w + 20)
     );
 
     for e in &entries {
@@ -75,8 +76,8 @@ pub fn run() -> Result<()> {
             None => e.hf_url.clone(),
         };
         println!(
-            "{:<name_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  {}",
-            e.name, status, size, default_str, spec_str, vision_str, source,
+            "{:<name_w$}  {:<engine_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  {}",
+            e.name, e.engine.id(), status, size, default_str, spec_str, vision_str, source,
         );
     }
     Ok(())

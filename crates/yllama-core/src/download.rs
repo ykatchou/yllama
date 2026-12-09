@@ -7,6 +7,7 @@ use futures_util::StreamExt;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
+use crate::engine::ModelLayout;
 use crate::manifest::{self, ModelStore};
 
 /// Which file of a model is being fetched.
@@ -92,6 +93,10 @@ pub async fn download_model(
     }
 
     let dest = store.model_path(&entry);
+    if entry.engine.engine().layout() == ModelLayout::Directory {
+        download_directory(store, &entry, &dest, on_event).await?;
+        return Ok(DownloadOutcome::Ready);
+    }
     if entry.downloaded && dest.exists() {
         let size = tokio::fs::metadata(&dest).await?.len();
         on_event(&DownloadEvent::AlreadyPresent {
@@ -128,6 +133,48 @@ pub async fn download_model(
     }
 
     Ok(DownloadOutcome::Ready)
+}
+
+/// Fetch every file of a directory model's Hugging Face repo into `dest`,
+/// skipping the ones already there, so an interrupted download resumes.
+async fn download_directory(
+    store: &ModelStore,
+    entry: &manifest::ModelEntry,
+    dest: &Path,
+    on_event: &mut OnEvent<'_>,
+) -> Result<()> {
+    let repo_id = crate::hf::hf_repo_model_id(&entry.hf_url)
+        .with_context(|| format!("'{}' is not a Hugging Face repo URL", entry.hf_url))?;
+    let info = crate::hf::repo_info(&repo_id)
+        .await?
+        .with_context(|| format!("Hugging Face repo '{repo_id}' not found"))?;
+    let files = info.model_files();
+    if files.is_empty() {
+        bail!("Hugging Face repo '{repo_id}' has no files to download");
+    }
+
+    let mut fetched = false;
+    for file in files {
+        let path = dest.join(&file.path);
+        if path.exists() {
+            continue;
+        }
+        let url = crate::hf::resolve_url(&repo_id, &file.path);
+        download_with_resume(&url, &path, FileKind::Model, &file.path, on_event).await?;
+        fetched = true;
+    }
+    let size = crate::registry::disk_size(dest);
+    if !fetched {
+        on_event(&DownloadEvent::AlreadyPresent {
+            kind: FileKind::Model,
+            label: entry.name.clone(),
+            size,
+        });
+    }
+    update(store, &entry.name, |e| {
+        e.downloaded = true;
+        e.size_bytes = Some(size);
+    })
 }
 
 /// Re-read the manifest before writing, so a concurrent change to another
