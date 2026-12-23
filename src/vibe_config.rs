@@ -80,9 +80,17 @@ pub fn vibe_config_path() -> PathBuf {
 
 pub async fn fetch_models(base_url: &str) -> Result<Vec<Value>> {
     let url = format!("{base_url}/v1/models");
-    let resp = reqwest::get(&url)
+    let resp = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .context("building HTTP client")?
+        .get(&url)
+        .send()
         .await
         .with_context(|| format!("querying {url}"))?;
+    if !resp.status().is_success() {
+        anyhow::bail!("querying {url}: HTTP {}", resp.status());
+    }
     let data: Value = resp.json().await.context("parsing /v1/models response")?;
     Ok(data["data"].as_array().cloned().unwrap_or_default())
 }

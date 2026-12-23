@@ -310,8 +310,9 @@ pub fn delete(store: &ModelStore, name: &str) -> Result<DeleteReport> {
         .iter()
         .position(|e| e.name == name)
         .ok_or_else(|| anyhow::anyhow!("Model '{name}' not found in manifest."))?;
+    let entry = entries[pos].clone();
     let mut report = DeleteReport {
-        local_source: entries[pos].local_source.clone(),
+        local_source: entry.local_source.clone(),
         ..Default::default()
     };
 
@@ -329,33 +330,37 @@ pub fn delete(store: &ModelStore, name: &str) -> Result<DeleteReport> {
         Ok(())
     };
 
-    let main = store.model_path(&entries[pos]);
-    remove(crate::download::partial_path(&main))?;
-    remove(main)?;
-    if let Some(draft) = store.draft_model_path(&entries[pos]) {
-        remove(crate::download::partial_path(&draft))?;
-        remove(draft)?;
-    }
-
+    let main = store.model_path(&entry);
+    let draft = store.draft_model_path(&entry);
     // One projector serves every quant of the same VLM, so two entries can
     // legitimately point at the same mmproj file — only remove it once the
     // last entry using it goes away.
-    if let Some(mmproj) = store.mmproj_path(&entries[pos]) {
-        let filename = entries[pos].mmproj_filename.clone();
-        let shared = entries
+    let mmproj = store.mmproj_path(&entry);
+    let shared_projector = mmproj.is_some()
+        && entries
             .iter()
             .enumerate()
-            .any(|(i, e)| i != pos && e.mmproj_filename == filename);
-        if shared {
+            .any(|(i, e)| i != pos && e.mmproj_filename == entry.mmproj_filename);
+
+    // Drop the entry first: if file removal then fails, the manifest is
+    // already consistent rather than pointing at files that are gone.
+    entries.remove(pos);
+    store.save(&entries)?;
+
+    remove(crate::download::partial_path(&main))?;
+    remove(main)?;
+    if let Some(draft) = draft {
+        remove(crate::download::partial_path(&draft))?;
+        remove(draft)?;
+    }
+    if let Some(mmproj) = mmproj {
+        if shared_projector {
             report.kept_shared_projector = Some(mmproj);
         } else {
             remove(crate::download::partial_path(&mmproj))?;
             remove(mmproj)?;
         }
     }
-
-    entries.remove(pos);
-    store.save(&entries)?;
     Ok(report)
 }
 

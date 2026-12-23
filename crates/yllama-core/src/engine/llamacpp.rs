@@ -1,8 +1,8 @@
 //! llama.cpp's `llama-server`: GGUF models, `/health`, `/props`.
 
-use super::{
-    has_flag, Engine, EngineKind, Launch, LaunchSpec, ModelLayout, ReasoningLevel, ServerInfo,
-};
+#[cfg(test)]
+use super::ReasoningLevel;
+use super::{has_flag, Engine, EngineKind, Launch, LaunchSpec, ModelLayout, ServerInfo};
 use crate::manifest::{ModelEntry, ModelStore};
 use crate::serve;
 

@@ -132,10 +132,11 @@ pub fn check_engine(cfg: &Config, engine: EngineKind) -> Result<()> {
 /// Does anything answer on `cfg`'s address? Every engine so far serves
 /// `/health`; a model still loading (503) counts as not running yet.
 pub async fn is_running(cfg: &Config) -> bool {
-    reqwest::get(format!("{}/health", cfg.base_url()))
+    instances::http_client()
+        .get(format!("{}/health", cfg.base_url()))
+        .send()
         .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+        .is_ok_and(|r| r.status().is_success())
 }
 
 /// What a running server reports about itself, completed from the model's
@@ -356,8 +357,9 @@ pub async fn wait_for_ready(
     let engine = plan.engine.engine();
     let url = format!("{}{}", plan.cfg.base_url(), engine.ready_path());
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let client = instances::http_client();
     while Instant::now() < deadline {
-        if let Ok(r) = reqwest::get(&url).await {
+        if let Ok(r) = client.get(&url).send().await {
             if r.status().is_success() {
                 return Ok(());
             }
@@ -404,35 +406,48 @@ impl Running {
     }
 }
 
+/// The `Running` for a server already answering on `cfg`'s address, if any.
+async fn try_running(cfg: &Config) -> Result<Option<Running>> {
+    if !is_running(cfg).await {
+        return Ok(None);
+    }
+    let base_url = cfg.base_url();
+    if let Some(inst) = instances::on_port(cfg, cfg.port) {
+        return Ok(Some(Running {
+            base_url,
+            model: inst.model,
+            engine: inst.engine,
+            model_path: inst.model_path,
+        }));
+    }
+    // Something we can't see in the process table (another user, a
+    // container): ask it which model it serves.
+    let models = vibe_config::fetch_models(&base_url).await?;
+    let entries = manifest::load()?;
+    let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
+    let model = manifest::resolve_running_model_name(&ids, &entries)
+        .context("no model found on running server")?;
+    let entry = manifest::find(&entries, &model);
+    Ok(Some(Running {
+        base_url,
+        engine: entry.map(|e| e.engine).unwrap_or_default(),
+        model_path: entry.map(manifest::model_path),
+        model,
+    }))
+}
+
 /// The server on `cfg`'s address, started in the background (after picking
 /// a model) when nothing answers there yet.
 pub async fn ensure_running(cfg: &Config) -> Result<Running> {
-    let base_url = cfg.base_url();
-    if is_running(cfg).await {
-        if let Some(inst) = instances::on_port(cfg, cfg.port) {
-            return Ok(Running {
-                base_url,
-                model: inst.model,
-                engine: inst.engine,
-                model_path: inst.model_path,
-            });
-        }
-        // Something we can't see in the process table (another user, a
-        // container): ask it which model it serves.
-        let models = vibe_config::fetch_models(&base_url).await?;
-        let entries = manifest::load()?;
-        let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
-        let model = manifest::resolve_running_model_name(&ids, &entries)
-            .context("no model found on running server")?;
-        let entry = manifest::find(&entries, &model);
-        return Ok(Running {
-            base_url,
-            engine: entry.map(|e| e.engine).unwrap_or_default(),
-            model_path: entry.map(manifest::model_path),
-            model,
-        });
+    if let Some(running) = try_running(cfg).await? {
+        return Ok(running);
     }
-
+    // A concurrent invocation may have started a server between the
+    // first check and here; don't spawn a duplicate on the same port.
+    if let Some(running) = try_running(cfg).await? {
+        return Ok(running);
+    }
+    let base_url = cfg.base_url();
     println!("No server on {base_url} — starting one...");
     let entries = manifest::load()?;
     let entry = select_model::select_model(&entries)?;
