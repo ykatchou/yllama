@@ -186,6 +186,15 @@ pub async fn architecture(url: &str) -> Result<Arch> {
     })
 }
 
+/// Both remote probes from a single head fetch: the architecture and
+/// whether the file carries built-in MTP heads.
+pub async fn probe_remote(url: &str) -> Result<(Arch, bool)> {
+    Ok(match fetch_head(url).await? {
+        Some(bytes) => (scan_for_arch(&bytes), scan_for_nextn_key(&bytes)),
+        None => (Arch::Unreadable, false),
+    })
+}
+
 /// Same probe as [`architecture`], against a GGUF already on disk.
 pub fn architecture_local(path: &std::path::Path) -> Result<Arch> {
     Ok(scan_for_arch(&read_head(path)?))

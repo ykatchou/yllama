@@ -84,10 +84,11 @@ pub async fn inspect_remote(url: &str) -> Result<RemoteInspection> {
     }
     let repo_id = hf::repo_id_from_hf_url(&download_url);
 
-    let arch = gguf::architecture(&download_url)
-        .await
-        .map_err(|e| format!("{e:#}"));
-    let mtp_builtin = gguf::has_builtin_mtp(&download_url).await.unwrap_or(false);
+    // One head fetch answers both probes.
+    let (arch, mtp_builtin) = match gguf::probe_remote(&download_url).await {
+        Ok((arch, mtp)) => (Ok(arch), mtp),
+        Err(e) => (Err(format!("{e:#}")), false),
+    };
 
     let mut mtp_variant_url = None;
     let mut drafter = None;
