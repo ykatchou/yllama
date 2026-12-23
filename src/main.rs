@@ -7,7 +7,7 @@ mod server;
 mod vibe_config;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -74,20 +74,9 @@ struct Cli {
     command: Commands,
 }
 
-#[derive(Subcommand)]
-enum Commands {
-    /// Launch a model server (llama-server, mlx_lm.server) as a background daemon
-    #[command(long_about = r#"
-Launch the model's engine server (llama-server for GGUF, mlx_lm.server for MLX)
-as a background daemon.
-
-If multiple models are downloaded and none is specified, an interactive menu
-appears to select one. Use `yllama models download <name>` to add models.
-
-MODEL:
-    Name from cache (uses first downloaded model if omitted)
-
-EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
+/// Shared flag reference for `serve` / `start` help, spliced into each
+/// command's `long_about` at parse time (see `main`).
+const EXTRA_FLAGS_HELP: &str = r#"EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
     GPU
       -ngl <N>              Number of GPU layers (e.g., -ngl 35)
       --split-mode <m>      Split mode: none, layer, row, tensor
@@ -119,40 +108,34 @@ EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
       --seed <N>            RNG seed (default: random, use -1 for time-based)
       --logit-bias <pat>    Logit bias: -1000..1000, or <token_hex>:<bias>
       --tk/--thinking <lvl> Reasoning level: off|low|medium|high|max (default: off)
+"#;
 
-    CONTEXT & SLOTS
-      --slot-prompt <str>   Custom slot prompt
-      --keep <N>            Keep model in memory after use (seconds)
-      --no-ctx-drain        Disable context drain after use
-      --log-idle            Log idle time in seconds
-      --flush-logs          Flush logs to disk
+fn serve_help() -> String {
+    format!(
+        "Launch the model's engine server (llama-server for GGUF, mlx_lm.server for MLX)\n\
+         as a background daemon.\n\n\
+         If multiple models are downloaded and none is specified, an interactive menu\n\
+         appears to select one. Use `yllama models download <name>` to add models.\n\n\
+         MODEL:\n    Name from cache (uses first downloaded model if omitted)\n\n\
+         {EXTRA_FLAGS_HELP}\n\
+         CONTEXT & SLOTS\n      --slot-prompt <str>   Custom slot prompt\n      --keep <N>            Keep model in memory after use (seconds)\n      --no-ctx-drain        Disable context drain after use\n      --log-idle            Log idle time in seconds\n      --flush-logs          Flush logs to disk\n\n\
+         ADVANCED\n      --flash-attn          Enable Flash Attention\n      --kv-offload          Offload KV cache to CPU\n      --mlock               Lock model in RAM\n      --mmap                Memory-map model file (default)\n      --no-mmap             Disable memory-mapping\n      --no-pos-emb          Disable positional embeddings\n      --no-cuda              Disable CUDA\n      --no-ascend            Disable Ascend\n      --lora <path>         Load a LoRA adapter\n      --base <url>          Base model for LoRA fusion\n      --log-prefix <str>    Log prefix\n      --log-disable         Disable logging\n      --log-only            Log only --log-prefix\n      --log-no-meta         Don't log metadata\n      --verbose             Verbose output (stdout)\n      --host <ip>           Bind to IP (default: 127.0.0.1)\n      --port <N>            Port (default: 8080)\n\n\
+         EXAMPLES:\n    yllama serve                         # Use the first downloaded model\n    yllama serve my-model                # Use specific model\n    yllama serve my-model -- -ngl 35     # Use specific model with GPU layers\n    yllama serve other-model --port 4201 # A second server alongside the first\n    yllama start -- -ngl 35 -c 8192      # Foreground with GPU + context size\n"
+    )
+}
 
-    ADVANCED
-      --flash-attn          Enable Flash Attention
-      --kv-offload          Offload KV cache to CPU
-      --mlock               Lock model in RAM
-      --mmap                Memory-map model file (default)
-      --no-mmap             Disable memory-mapping
-      --no-pos-emb          Disable positional embeddings
-      --no-cuda              Disable CUDA
-      --no-ascend            Disable Ascend
-      --lora <path>         Load a LoRA adapter
-      --base <url>          Base model for LoRA fusion
-      --log-prefix <str>    Log prefix
-      --log-disable         Disable logging
-      --log-only            Log only --log-prefix
-      --log-no-meta         Don't log metadata
-      --verbose             Verbose output (stdout)
-      --host <ip>           Bind to IP (default: 127.0.0.1)
-      --port <N>            Port (default: 8080)
+fn start_help() -> String {
+    format!(
+        "Launch the model's engine server in the foreground (useful for debugging).\n\n\
+         {EXTRA_FLAGS_HELP}\n\
+         CONTEXT & SLOTS\n      --slot-prompt <str>   Custom slot prompt\n      --keep <N>            Keep model in memory after use (seconds)\n      --no-ctx-drain        Disable context drain after use\n\n\
+         ADVANCED\n      --flash-attn          Enable Flash Attention\n      --kv-offload          Offload KV cache to CPU\n      --mlock               Lock model in RAM\n      --mmap                Memory-map model file (default)\n      --no-mmap             Disable memory-mapping\n      --lora <path>         Load a LoRA adapter\n"
+    )
+}
 
-EXAMPLES:
-    yllama serve                         # Use the first downloaded model
-    yllama serve my-model                # Use specific model
-    yllama serve my-model -- -ngl 35     # Use specific model with GPU layers
-    yllama serve other-model --port 4201 # A second server alongside the first
-    yllama start -- -ngl 35 -c 8192      # Foreground with GPU + context size
-"#)]
+#[derive(Subcommand)]
+enum Commands {
+    /// Launch a model server (llama-server, mlx_lm.server) as a background daemon
     #[command(alias = "bg")]
     Serve {
         /// Model name from cache (interactive selection if omitted and multiple models available)
@@ -173,55 +156,6 @@ EXAMPLES:
         extra_args: Vec<String>,
     },
     /// Launch a model server in the foreground (useful for debugging)
-    #[command(long_about = r#"
-Launch the model's engine server in the foreground (useful for debugging).
-
-EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
-    GPU
-      -ngl <N>              Number of GPU layers (e.g., -ngl 35)
-      --split-mode <m>      Split mode: none, layer, row, tensor
-      --tensor-split <f>    Fraction of VRAM per GPU (e.g., --tensor-split 0.7,0.3,0)
-      --rope-scaling <m>    RoPE scaling: none, linear, yarn
-      --freq-params <f>     RoPE frequency params: none, linear, yarn, linear+yarn
-      --offload-kv <b>      Offload KV cache: 0=off, 1=on, 2=auto
-
-    PERFORMANCE
-      -t/--threads <N>      CPU threads (auto-detected if omitted)
-      -b/--batch-size <N>   Logical processing batch size (default: 2048)
-      -c/--ctx-size <N>     Context window size (e.g., -c 8192)
-      --ubatch-size <N>     Physical unrolling batch size (default: 512)
-      --batched             Process multiple prompts in parallel
-
-    GENERATION
-      --temp <f>            Sampling temperature (default: 0.8)
-      --top-k <N>           Top-k sampling (default: 40)
-      --top-p <f>           Top-p sampling (default: 0.95)
-      --min-p <f>           Min-p sampling (default: 0.05)
-      --xtc-p <f>           XTC probability threshold (default: 0.0)
-      --typical-p <f>       Locally typical sampling parameter (default: 1.0)
-      --repeat-penalty <f>  Repeat penalty (default: 1.1)
-      --presence-penalty <f> Presence penalty (default: 0.0)
-      --frequency-penalty <f> Frequency penalty (default: 0.0)
-      --mirostat <N>        Mirostat sampling (0=off, 1=mirostat, 2=mirostat 2.0)
-      --mirostat-ta <f>     Mirostat target alpha (default: 0.1)
-      --mirostat-tau <f>    Mirostat tau (default: 5.0)
-      --seed <N>            RNG seed (default: random)
-      --logit-bias <pat>    Logit bias: <token_hex>:<bias>
-      --tk/--thinking <lvl> Reasoning level: off|low|medium|high|max (default: off)
-
-    CONTEXT & SLOTS
-      --slot-prompt <str>   Custom slot prompt
-      --keep <N>            Keep model in memory after use (seconds)
-      --no-ctx-drain        Disable context drain after use
-
-    ADVANCED
-      --flash-attn          Enable Flash Attention
-      --kv-offload          Offload KV cache to CPU
-      --mlock               Lock model in RAM
-      --mmap                Memory-map model file (default)
-      --no-mmap             Disable memory-mapping
-      --lora <path>         Load a LoRA adapter
-"#)]
     #[command(alias = "fg")]
     Start {
         /// Model name from cache (interactive selection if omitted and multiple models available)
@@ -380,7 +314,14 @@ enum ModelsSubcommand {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let mut cmd = Cli::command();
+    if let Some(serve) = cmd.find_subcommand_mut("serve") {
+        *serve = std::mem::take(serve).long_about(serve_help());
+    }
+    if let Some(start) = cmd.find_subcommand_mut("start") {
+        *start = std::mem::take(start).long_about(start_help());
+    }
+    let cli = Cli::from_arg_matches(&cmd.get_matches())?;
     let cfg = config::load()?;
 
     match cli.command {
