@@ -18,6 +18,7 @@ This file contains the core instructions and usage patterns for the `yllama` CLI
   quants of Flux, Qwen-Image, SD) are the usual case — serve them with
   stable-diffusion.cpp or ComfyUI instead.
 - `yllama models sync`: Reconcile the manifest — backfill MTP + vision (`mmproj`) detection for models registered before that support existed, and re-fetch any registered file missing from `~/.yllama/models`.
+- `yllama models rename <name> <new>` (alias `mv`): Change a model's short name. Manifest only: files keep their names, and running servers' records follow.
 - `yllama models delete <name>`: Remove a model from cache.
 
 ### Vision (multimodal)

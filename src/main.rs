@@ -41,6 +41,7 @@ COMMANDS:
     models download  Download a registered model
     models sync   Reconcile the manifest: backfill MTP + vision detection
                   and re-fetch any registered file missing from disk
+    models rename   Give a model a shorter name (alias: mv)
     models delete   Remove a model from cache
 
   MTP (multi-token prediction / self-speculative decoding) is detected
@@ -362,6 +363,14 @@ enum ModelsSubcommand {
     /// backfill MTP + vision (mmproj) detection for models registered before
     /// that support existed, and re-fetch any registered file missing on disk
     Sync,
+    /// Change the short name a model goes by; its files are left as they are
+    #[command(visible_alias = "mv")]
+    Rename {
+        /// Current name as shown in `yllama models list`
+        name: String,
+        /// New name
+        new_name: String,
+    },
     /// Delete a model from the cache and remove it from the manifest
     Delete {
         /// Model name as shown in `yllama models list`
@@ -446,6 +455,9 @@ async fn main() -> Result<()> {
             }
             ModelsSubcommand::Sync => {
                 commands::models::sync::run().await?;
+            }
+            ModelsSubcommand::Rename { name, new_name } => {
+                commands::models::rename::run(&name, &new_name)?;
             }
             ModelsSubcommand::Delete { name } => {
                 commands::models::delete::run(&name)?;

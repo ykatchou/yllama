@@ -97,6 +97,18 @@ fn load_records() -> Vec<Record> {
         .collect()
 }
 
+/// Follow a model rename in the records of the servers running it. Returns
+/// the ports whose record changed.
+pub fn rename_model(old: &str, new: &str) -> Result<Vec<u16>> {
+    let mut ports = Vec::new();
+    for mut rec in load_records().into_iter().filter(|r| r.model == old) {
+        rec.model = new.to_string();
+        register(&rec)?;
+        ports.push(rec.port);
+    }
+    Ok(ports)
+}
+
 /// A server process found in the process table.
 #[derive(Debug, Clone, PartialEq)]
 struct Proc {

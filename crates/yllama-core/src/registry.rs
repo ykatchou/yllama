@@ -266,6 +266,34 @@ pub fn sibling_mmproj(model_src: &Path) -> Option<PathBuf> {
     candidates.into_iter().next()
 }
 
+/// Change the name a model goes by. Only the manifest changes: the files keep
+/// their names, so a server already running the model is not disturbed.
+pub fn rename(store: &ModelStore, old: &str, new: &str) -> Result<()> {
+    if new.is_empty() || new.starts_with('-') || new.contains(char::is_whitespace) {
+        bail!("Invalid name '{new}': it can't be empty, start with '-' or contain spaces.");
+    }
+    // `stop`, `status` and `attach` read a number as a port or PID.
+    if new.parse::<u32>().is_ok() {
+        bail!("Invalid name '{new}': a number would be read as a port or PID.");
+    }
+    let mut entries = store.load()?;
+    if manifest::find(&entries, old).is_none() {
+        bail!("Model '{old}' not found in manifest.");
+    }
+    if manifest::find(&entries, new).is_some() {
+        bail!("Model '{new}' is already registered.");
+    }
+    for e in entries.iter_mut() {
+        if e.name == old {
+            e.name = new.to_string();
+        }
+        if e.default_model.as_deref() == Some(old) {
+            e.default_model = Some(new.to_string());
+        }
+    }
+    store.save(&entries)
+}
+
 /// What [`delete`] removed.
 #[derive(Debug, Clone, Default)]
 pub struct DeleteReport {
@@ -404,6 +432,29 @@ mod tests {
         register(&store, inspection().into_entry("m", false)).unwrap();
         assert!(register(&store, inspection().into_entry("m", false)).is_err());
         assert!(register(&store, inspection().into_entry("other", false)).is_err());
+    }
+
+    #[test]
+    fn rename_keeps_the_file_and_the_default_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path());
+        let mut other = inspection().into_entry("other", false);
+        other.filename = "other.gguf".into();
+        store
+            .save(&[inspection().into_entry("long-name", false), other])
+            .unwrap();
+        store.set_default("long-name").unwrap();
+
+        rename(&store, "long-name", "m").unwrap();
+        let entries = store.load().unwrap();
+        assert_eq!(entries[0].name, "m");
+        assert_eq!(entries[0].filename, "m-Q4_K_M.gguf");
+        assert_eq!(entries[0].default_model.as_deref(), Some("m"));
+
+        assert!(rename(&store, "long-name", "x").is_err());
+        for bad in ["other", "", "-m", "a b", "4200"] {
+            assert!(rename(&store, "m", bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

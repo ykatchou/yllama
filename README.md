@@ -88,6 +88,7 @@ yllama models add <url> --download  # register and download in one step
 yllama models add <path.gguf>       # register a GGUF already on disk (symlinked)
 yllama models add <path.gguf> --copy  # ...copied into ~/.yllama/models instead
 yllama models download <name>       # download with progress bar
+yllama models rename <name> <new>   # give it a shorter name (alias: mv)
 yllama models delete <name>         # remove from disk and registry
 ```
 

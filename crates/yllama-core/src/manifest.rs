@@ -167,9 +167,18 @@ impl ModelStore {
         entries: &[ModelEntry],
     ) -> Option<String> {
         for live_id in live_model_ids {
-            if let Some(entry) = entries.iter().find(|e| {
-                e.name == *live_id || e.filename.contains(live_id) || live_id.contains(&e.name)
-            }) {
+            // Strongest evidence first: a short name can be a substring of
+            // another model's id.
+            let entry = entries
+                .iter()
+                .find(|e| e.name == *live_id)
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .find(|e| e.filename.contains(live_id) || live_id.ends_with(&e.filename))
+                })
+                .or_else(|| entries.iter().find(|e| live_id.contains(&e.name)));
+            if let Some(entry) = entry {
                 return Some(entry.name.clone());
             }
         }
@@ -248,6 +257,22 @@ mod tests {
         assert_eq!(entries[0].default_model, None);
         assert_eq!(entries[1].default_model.as_deref(), Some("b"));
         assert!(store.set_default("nope").is_err());
+    }
+
+    #[test]
+    fn running_model_matches_by_file_before_name_substring() {
+        let store = ModelStore::new("/models");
+        let mut short = entry("Qwen3-Embedding");
+        short.name = "Qwen3".into();
+        let mut renamed = entry("Qwen3-30B");
+        renamed.name = "big".into();
+        let entries = [short, renamed];
+        for id in ["Qwen3-30B.gguf", "/models/Qwen3-30B.gguf", "big"] {
+            assert_eq!(
+                store.resolve_running_model_name(&[id], &entries).as_deref(),
+                Some("big")
+            );
+        }
     }
 
     #[test]
