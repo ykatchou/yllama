@@ -3,25 +3,15 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use yllama_core::engine::ServerInfo;
 
-use crate::{config::Config, deps, server};
+use crate::{commands::integration, config::Config};
 
 /// Provider id written into pi's `models.json` and passed as `--provider`.
 const PROVIDER: &str = "yllama";
 
 pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -> Result<()> {
-    let folder = folder.unwrap_or_else(|| std::env::current_dir().expect("no cwd"));
-
-    // Check that pi binary is available
-    deps::check_binary("pi").with_context(|| "pi binary not found on PATH")?;
-
-    // Ensure a server is running, auto-start one if needed
-    let running = server::ensure_running(cfg).await?;
+    let (folder, running) = integration::prepare(cfg, "pi", "pi", folder).await?;
     let model_name = running.request_model();
     let base_url = running.base_url.clone();
-
-    // Sync vibe config so the model is discoverable
-    println!("Syncing configurations...");
-    crate::commands::sync::run(cfg).await?;
 
     // pi's built-in `openai` provider speaks the Responses API, whose newer
     // input items (`additional_tools`, `configuration_update`) llama-server
@@ -44,17 +34,13 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
         folder.display(),
         model_name
     );
-    use std::os::unix::process::CommandExt;
-    let err = std::process::Command::new("pi")
-        .current_dir(&folder)
-        .arg("--provider")
-        .arg(PROVIDER)
-        .arg("--model")
-        .arg(&model_name)
-        .args(extra_args)
-        .env("PI_CODING_AGENT_DIR", &agent_dir)
-        .exec();
-    anyhow::bail!("Failed to exec pi: {err}");
+    integration::exec("pi", &folder, extra_args, |cmd| {
+        cmd.arg("--provider")
+            .arg(PROVIDER)
+            .arg("--model")
+            .arg(&model_name)
+            .env("PI_CODING_AGENT_DIR", &agent_dir);
+    })
 }
 
 /// pi `models.json` declaring the running server as provider

@@ -1,22 +1,12 @@
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
-use crate::{config::Config, deps, server};
+use crate::{commands::integration, config::Config};
 
 pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -> Result<()> {
-    let folder = folder.unwrap_or_else(|| std::env::current_dir().expect("no cwd"));
-
-    // Check that hermes binary is available
-    deps::check_binary("hermes").with_context(|| "Hermes binary not found on PATH")?;
-
-    // Ensure a server is running, auto-start one if needed
-    let running = server::ensure_running(cfg).await?;
+    let (folder, running) = integration::prepare(cfg, "hermes", "Hermes", folder).await?;
     let model_name = running.request_model();
     let base_url = running.base_url.clone();
-
-    // Sync vibe config so the model is discoverable
-    println!("Syncing configurations...");
-    crate::commands::sync::run(cfg).await?;
 
     // Update hermes config.yaml to point to the local server
     let hermes_dir = dirs::home_dir()
@@ -42,20 +32,14 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     std::fs::write(&hermes_dir, &new_config)
         .with_context(|| format!("writing {}", hermes_dir.display()))?;
 
-    // Launch hermes chat with env vars pointing to the local server
     println!(
         "Launching Hermes in {} with model '{}'",
         folder.display(),
         model_name
     );
-    use std::os::unix::process::CommandExt;
-    let err = std::process::Command::new("hermes")
-        .current_dir(&folder)
-        .arg("chat")
-        .args(extra_args)
-        .env("HERMES_CONFIG", &hermes_dir)
-        .exec();
-    anyhow::bail!("Failed to exec hermes: {err}");
+    integration::exec("hermes", &folder, extra_args, |cmd| {
+        cmd.arg("chat").env("HERMES_CONFIG", &hermes_dir);
+    })
 }
 
 /// Update the hermes config.yaml to point to the local server.
