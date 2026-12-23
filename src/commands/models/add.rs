@@ -246,8 +246,10 @@ pub async fn run(
         None => println!("Vision: text-only model (no mmproj projector in the repo)."),
     }
 
-    entries.push(inspection.into_entry(&name, use_variant));
-    manifest::save(&entries)?;
+    registry::register(
+        &manifest::store(),
+        inspection.into_entry(&name, use_variant),
+    )?;
     println!("Added model '{name}'.");
 
     println!("Downloading '{name}' now…\n");
@@ -327,8 +329,8 @@ fn add_local_dir(src: &Path, name_override: Option<&str>, engine: EngineKind) ->
         std::fs::create_dir_all(parent)?;
     }
     let size = entry.size_bytes.unwrap_or(0);
-    registry::register(&manifest::store(), entry)?;
     link_into_models_dir(&src, &dest)?;
+    registry::register(&manifest::store(), entry)?;
     println!("Linked {} -> {}", dest.display(), src.display());
     println!(
         "\nAdded model '{name}' ({engine}, {}). Run `yllama serve {name}` to start inference.",
