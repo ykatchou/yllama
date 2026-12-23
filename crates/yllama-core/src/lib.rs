@@ -7,6 +7,7 @@ pub mod download;
 pub mod engine;
 pub mod gguf;
 pub mod hf;
+pub mod litellm;
 pub mod manifest;
 pub mod registry;
 pub mod serve;
