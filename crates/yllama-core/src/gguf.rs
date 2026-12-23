@@ -90,21 +90,53 @@ pub async fn has_builtin_mtp(url: &str) -> Result<bool> {
 
 /// Range-GET the first [`RANGE_BYTES`] of a remote GGUF. `Ok(None)` when the
 /// server refuses the request — callers treat that as "couldn't tell".
+///
+/// A `200` to a Range request means the server ignored it and is sending the
+/// whole file, so only a `206` whose `Content-Range` starts at 0 is accepted;
+/// the body is then streamed and capped at [`RANGE_BYTES`] no matter what the
+/// headers claim.
 async fn fetch_head(url: &str) -> Result<Option<Vec<u8>>> {
     let client = reqwest::Client::builder()
         .user_agent("yllama/0.1")
+        .timeout(std::time::Duration::from_secs(30))
         .build()?;
-    let resp = client
+    let mut resp = client
         .get(url)
         .header("Range", format!("bytes=0-{}", RANGE_BYTES - 1))
         .send()
         .await
         .with_context(|| format!("GET {url}"))?;
 
-    if !resp.status().is_success() {
+    if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         return Ok(None);
     }
-    Ok(Some(resp.bytes().await?.to_vec()))
+    let range_ok = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range_start)
+        .is_some_and(|start| start == 0);
+    if !range_ok {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len() >= RANGE_BYTES as usize {
+            break;
+        }
+        let take = (RANGE_BYTES as usize)
+            .saturating_sub(buf.len())
+            .min(chunk.len());
+        buf.extend_from_slice(&chunk[..take]);
+    }
+    Ok(Some(buf))
+}
+
+/// The start byte of a `Content-Range: bytes <start>-<end>/<total>` header.
+fn parse_content_range_start(value: &str) -> Option<u64> {
+    let range = value.strip_prefix("bytes ")?;
+    let (start, _) = range.split_once('-')?;
+    start.parse().ok()
 }
 
 /// Same MTP probe as [`has_builtin_mtp`], against a GGUF already on disk.
@@ -297,6 +329,75 @@ mod tests {
         buf.extend_from_slice(&3u32.to_le_bytes());
         buf.extend_from_slice(&0u64.to_le_bytes());
         buf.extend_from_slice(&kv_count.to_le_bytes());
+    }
+
+    /// A one-shot HTTP server on 127.0.0.1 answering with the given status,
+    /// headers and body, whatever the request says.
+    fn serve_once(status: &str, headers: &[(String, String)], body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let status = status.to_string();
+        let headers = headers.to_vec();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 4096];
+            let _ = stream.read(&mut req);
+            let mut resp = format!("HTTP/1.1 {status}\r\n");
+            for (k, v) in headers.iter() {
+                resp.push_str(&format!("{k}: {v}\r\n"));
+            }
+            resp.push_str(&format!(
+                "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            ));
+            stream.write_all(resp.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        format!("http://{addr}/model.gguf")
+    }
+
+    fn arch_header(arch: &str) -> Vec<u8> {
+        let mut buf = Vec::new();
+        header(&mut buf, 1);
+        write_string(&mut buf, "general.architecture");
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        write_string(&mut buf, arch);
+        buf
+    }
+
+    #[tokio::test]
+    async fn fetch_head_accepts_206_with_range_from_zero() {
+        let body = arch_header("qwen3");
+        let url = serve_once(
+            "206 Partial Content",
+            &[(
+                "Content-Range".into(),
+                format!("bytes 0-{}/{}", body.len() - 1, body.len()),
+            )],
+            body.clone(),
+        );
+        assert_eq!(
+            architecture(&url).await.unwrap(),
+            Arch::Named("qwen3".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_head_rejects_200_even_with_a_body() {
+        // A server ignoring Range sends the whole file; we must not swallow it.
+        let url = serve_once("200 OK", &[], arch_header("qwen3"));
+        assert_eq!(architecture(&url).await.unwrap(), Arch::Unreadable);
+    }
+
+    #[tokio::test]
+    async fn fetch_head_rejects_range_not_starting_at_zero() {
+        let url = serve_once(
+            "206 Partial Content",
+            &[("Content-Range".into(), "bytes 100-199/1000".into())],
+            vec![0u8; 100],
+        );
+        assert_eq!(architecture(&url).await.unwrap(), Arch::Unreadable);
     }
 
     #[test]

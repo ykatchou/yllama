@@ -23,7 +23,10 @@ pub struct HfFile {
 }
 
 fn client() -> Result<Client> {
-    Ok(Client::builder().user_agent("yllama/0.1").build()?)
+    Ok(Client::builder()
+        .user_agent("yllama/0.1")
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?)
 }
 
 pub fn resolve_url(repo_id: &str, file: &str) -> String {
@@ -40,6 +43,9 @@ pub async fn search_models(query: &str) -> Result<Vec<HfModel>> {
         ])
         .send()
         .await?;
+    if !response.status().is_success() {
+        anyhow::bail!("Hugging Face search failed: {}", response.status());
+    }
     // The HF API returns a JSON array directly (not a wrapped object).
     Ok(response.json().await?)
 }
@@ -48,8 +54,12 @@ pub async fn search_models(query: &str) -> Result<Vec<HfModel>> {
 pub async fn list_gguf_files_with_size(model_id: &str) -> Result<Vec<HfFile>> {
     let url = format!("https://huggingface.co/api/models/{model_id}/tree/main");
     let response = client()?.get(&url).send().await?;
-    if !response.status().is_success() {
+    if response.status().is_client_error() {
+        // 404 etc.: the repo simply has no tree listing.
         return Ok(vec![]);
+    }
+    if !response.status().is_success() {
+        anyhow::bail!("listing {model_id} failed: {}", response.status());
     }
     let files: Vec<HfFile> = response.json().await?;
     Ok(files
@@ -132,8 +142,12 @@ pub async fn repo_info(model_id: &str) -> Result<Option<RepoInfo>> {
         .query(&[("blobs", "true")])
         .send()
         .await?;
-    if !response.status().is_success() {
+    if response.status().is_client_error() {
+        // 404 etc.: no such repo.
         return Ok(None);
+    }
+    if !response.status().is_success() {
+        anyhow::bail!("fetching {model_id} failed: {}", response.status());
     }
     let raw: Raw = response.json().await?;
     Ok(Some(RepoInfo {
