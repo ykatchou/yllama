@@ -52,7 +52,6 @@ impl RemoteInspection {
             downloaded: false,
             size_bytes: None,
             extra_args: vec![],
-            default_model: None,
             mtp_checked: true,
             mtp_builtin,
             draft_url: drafter.as_ref().map(|d| d.url.clone()),
@@ -174,7 +173,6 @@ pub fn local_entry(
         downloaded: true,
         size_bytes: Some(size),
         extra_args: vec![],
-        default_model: None,
         mtp_checked: true,
         mtp_builtin: gguf::has_builtin_mtp_local(&path).unwrap_or(false),
         draft_url: None,
@@ -206,7 +204,6 @@ pub fn directory_entry(name: &str, repo_id: &str, engine: EngineKind) -> ModelEn
         downloaded: false,
         size_bytes: None,
         extra_args: vec![],
-        default_model: None,
         // MTP and vision are GGUF probes; directory engines read the
         // checkpoint themselves.
         mtp_checked: true,
@@ -286,9 +283,6 @@ pub fn rename(store: &ModelStore, old: &str, new: &str) -> Result<()> {
     for e in entries.iter_mut() {
         if e.name == old {
             e.name = new.to_string();
-        }
-        if e.default_model.as_deref() == Some(old) {
-            e.default_model = Some(new.to_string());
         }
     }
     store.save(&entries)
@@ -435,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn rename_keeps_the_file_and_the_default_mark() {
+    fn rename_keeps_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let store = ModelStore::new(dir.path());
         let mut other = inspection().into_entry("other", false);
@@ -443,14 +437,10 @@ mod tests {
         store
             .save(&[inspection().into_entry("long-name", false), other])
             .unwrap();
-        store.set_default("long-name").unwrap();
-
         rename(&store, "long-name", "m").unwrap();
         let entries = store.load().unwrap();
         assert_eq!(entries[0].name, "m");
         assert_eq!(entries[0].filename, "m-Q4_K_M.gguf");
-        assert_eq!(entries[0].default_model.as_deref(), Some("m"));
-
         assert!(rename(&store, "long-name", "x").is_err());
         for bad in ["other", "", "-m", "a b", "4200"] {
             assert!(rename(&store, "m", bad).is_err(), "{bad:?}");

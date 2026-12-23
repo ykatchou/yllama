@@ -23,10 +23,6 @@ pub struct ModelEntry {
     /// Merged with any flags passed on the CLI at serve time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<String>,
-    /// When Some(name), this model is marked as the user's default choice.
-    /// Set interactively via `yllama serve` menu when multiple models exist.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_model: Option<String>,
     /// Whether speculative-decoding support (MTP or a separate drafter file)
     /// has been probed for this model yet. Old manifest entries default to
     /// `false` so `yllama models sync` knows to backfill them.
@@ -143,17 +139,8 @@ impl ModelStore {
                 .is_some_and(|p| std::fs::symlink_metadata(&p).is_ok() && p.exists())
     }
 
-    /// Return the active model: first, the user's marked default (if downloaded);
-    /// otherwise the first downloaded model in manifest order.
+    /// The first downloaded model (with its file on disk) in manifest order.
     pub fn find_active_model<'a>(&self, entries: &'a [ModelEntry]) -> Option<&'a ModelEntry> {
-        if let Some(default_name) = entries.iter().find_map(|e| e.default_model.as_deref()) {
-            if let Some(e) = entries
-                .iter()
-                .find(|e| e.name == default_name && e.downloaded)
-            {
-                return Some(e);
-            }
-        }
         entries
             .iter()
             .find(|e| e.downloaded && self.model_path(e).exists())
@@ -183,18 +170,6 @@ impl ModelStore {
             }
         }
         self.find_active_model(entries).map(|e| e.name.clone())
-    }
-
-    /// Mark `name` as the default model (clearing any previous default).
-    pub fn set_default(&self, name: &str) -> Result<()> {
-        let mut entries = self.load()?;
-        if find(&entries, name).is_none() {
-            anyhow::bail!("Model '{name}' not found in manifest.");
-        }
-        for e in entries.iter_mut() {
-            e.default_model = (e.name == name).then(|| name.to_string());
-        }
-        self.save(&entries)
     }
 }
 
@@ -244,19 +219,6 @@ mod tests {
         let names: Vec<String> = store.load().unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["a", "b"]);
         assert!(!dir.path().join("models/manifest.json.tmp").exists());
-    }
-
-    #[test]
-    fn set_default_keeps_a_single_default() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ModelStore::new(dir.path());
-        store.save(&[entry("a"), entry("b")]).unwrap();
-        store.set_default("a").unwrap();
-        store.set_default("b").unwrap();
-        let entries = store.load().unwrap();
-        assert_eq!(entries[0].default_model, None);
-        assert_eq!(entries[1].default_model.as_deref(), Some("b"));
-        assert!(store.set_default("nope").is_err());
     }
 
     #[test]

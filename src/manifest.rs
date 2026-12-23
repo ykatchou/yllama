@@ -33,13 +33,6 @@ pub fn mmproj_path(entry: &ModelEntry) -> Option<PathBuf> {
     store().mmproj_path(entry)
 }
 
-/// Return the active model: first, the user's marked default (if downloaded);
-/// otherwise the first downloaded model in manifest order.
-#[allow(dead_code)]
-pub fn find_active_model(entries: &[ModelEntry]) -> Option<&ModelEntry> {
-    store().find_active_model(entries)
-}
-
 /// Resolve the currently running model name from the server's `/v1/models` response.
 pub fn resolve_running_model_name(
     live_model_ids: &[&str],

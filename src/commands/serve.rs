@@ -66,30 +66,17 @@ pub async fn run(
     }
 
     let entries = manifest::load()?;
-    let (entry, default_to_set) = match model_name {
-        Some(name) => {
-            let e = manifest::find(&entries, name)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Model '{name}' not in manifest. \
+    let entry = match model_name {
+        Some(name) => manifest::find(&entries, name)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Model '{name}' not in manifest. \
                          Run `yllama models add <url>` and `yllama models download {name}` first."
-                    )
-                })?
-                .clone();
-            (e, None)
-        }
+                )
+            })?
+            .clone(),
         None => select_model::select_model(&entries)?,
     };
-
-    // Persist "Set as default" if the user chose that option
-    if let Some(default_name) = default_to_set {
-        let mut entries = entries;
-        if let Some(e) = entries.iter_mut().find(|e| e.name == default_name) {
-            e.default_model = Some(default_name.clone());
-            manifest::save(&entries)?;
-            println!("'{default_name}' set as default model.");
-        }
-    }
 
     // Model-level defaults come first; CLI flags take precedence (appended
     // last). The engine adds what it can switch on by itself (speculative

@@ -411,7 +411,7 @@ pub async fn ensure_running(cfg: &Config) -> Result<Running> {
 
     println!("No server on {base_url} — starting one...");
     let entries = manifest::load()?;
-    let (entry, _) = select_model::select_model(&entries)?;
+    let entry = select_model::select_model(&entries)?;
     let plan = plan(cfg, &entry, None, &[])?;
     print_notes(&plan);
     println!(

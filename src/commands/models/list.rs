@@ -17,18 +17,17 @@ pub fn run() -> Result<()> {
         .max(4);
     let status_w = 14usize;
     let size_w = 10usize;
-    let default_w = 9usize; // "*default" or " " padding
     let spec_w = 16usize;
     let vision_w = 9usize;
     let engine_w = 9usize;
 
     println!(
-        "{:<name_w$}  {:<engine_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  SOURCE",
-        "NAME", "ENGINE", "STATUS", "SIZE", "DEFAULT", "SPEC-DECODE", "VISION",
+        "{:<name_w$}  {:<engine_w$}  {:<status_w$}  {:<size_w$}  {:<spec_w$}  {:<vision_w$}  SOURCE",
+        "NAME", "ENGINE", "STATUS", "SIZE", "SPEC-DECODE", "VISION",
     );
     println!(
         "{}",
-        "-".repeat(name_w + engine_w + status_w + size_w + default_w + spec_w + vision_w + 20)
+        "-".repeat(name_w + engine_w + status_w + size_w + spec_w + vision_w + 20)
     );
 
     for e in &entries {
@@ -43,12 +42,6 @@ pub fn run() -> Result<()> {
             .size_bytes
             .map(manifest::format_bytes)
             .unwrap_or_else(|| "-".to_string());
-        let default_mark = e.default_model.as_deref().is_some_and(|d| d == e.name);
-        let default_str = if default_mark {
-            "*default".to_string()
-        } else {
-            " ".to_string()
-        };
         let spec_str = if e.mtp_builtin {
             "mtp".to_string()
         } else if e.draft_downloaded {
@@ -76,8 +69,8 @@ pub fn run() -> Result<()> {
             None => e.hf_url.clone(),
         };
         println!(
-            "{:<name_w$}  {:<engine_w$}  {:<status_w$}  {:<size_w$}  {:<default_w$}  {:<spec_w$}  {:<vision_w$}  {}",
-            e.name, e.engine.id(), status, size, default_str, spec_str, vision_str, source,
+            "{:<name_w$}  {:<engine_w$}  {:<status_w$}  {:<size_w$}  {:<spec_w$}  {:<vision_w$}  {}",
+            e.name, e.engine.id(), status, size, spec_str, vision_str, source,
         );
     }
     Ok(())

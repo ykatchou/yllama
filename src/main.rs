@@ -147,7 +147,7 @@ EXTRA FLAGS (forwarded verbatim to the engine's server; llama-server shown):
       --port <N>            Port (default: 8080)
 
 EXAMPLES:
-    yllama serve                         # Use first/default downloaded model
+    yllama serve                         # Use the first downloaded model
     yllama serve my-model                # Use specific model
     yllama serve my-model -- -ngl 35     # Use specific model with GPU layers
     yllama serve other-model --port 4201 # A second server alongside the first
