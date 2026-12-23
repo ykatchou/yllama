@@ -118,6 +118,7 @@ pub async fn inspect_remote(url: &str) -> Result<RemoteInspection> {
 
 /// Add `entry` to the manifest, refusing duplicate names or filenames.
 pub fn register(store: &ModelStore, entry: ModelEntry) -> Result<ModelEntry> {
+    let _lock = store.lock()?;
     let mut entries = store.load()?;
     if manifest::find(&entries, &entry.name).is_some() {
         bail!("Model '{}' is already registered.", entry.name);
@@ -273,6 +274,7 @@ pub fn rename(store: &ModelStore, old: &str, new: &str) -> Result<()> {
     if new.parse::<u32>().is_ok() {
         bail!("Invalid name '{new}': a number would be read as a port or PID.");
     }
+    let _lock = store.lock()?;
     let mut entries = store.load()?;
     if manifest::find(&entries, old).is_none() {
         bail!("Model '{old}' not found in manifest.");
@@ -302,6 +304,7 @@ pub struct DeleteReport {
 /// Remove a model's files (weights, drafter, projector unless shared) and its
 /// manifest entry. Partial downloads are removed too.
 pub fn delete(store: &ModelStore, name: &str) -> Result<DeleteReport> {
+    let _lock = store.lock()?;
     let mut entries = store.load()?;
     let pos = entries
         .iter()

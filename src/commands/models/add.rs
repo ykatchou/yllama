@@ -370,6 +370,7 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         Err(e) => eprintln!("Could not read the model header ({e:#}) — continuing."),
     }
 
+    let _lock = manifest::store().lock()?;
     let mut entries = manifest::load()?;
     if manifest::find(&entries, &name).is_some() {
         bail!(

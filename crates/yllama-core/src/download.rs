@@ -180,11 +180,19 @@ async fn download_directory(
 /// Re-read the manifest before writing, so a concurrent change to another
 /// entry (e.g. a second download finishing) isn't overwritten.
 fn update(store: &ModelStore, name: &str, f: impl Fn(&mut manifest::ModelEntry)) -> Result<()> {
+    let _lock = store.lock()?;
     let mut entries = store.load()?;
     for e in entries.iter_mut().filter(|e| e.name == name) {
         f(e);
     }
     store.save(&entries)
+}
+
+/// The byte offset a `Content-Range: bytes <start>-<end>/<total>` header
+/// starts at, if it parses.
+fn parse_content_range_start(value: &str) -> Option<u64> {
+    let rest = value.strip_prefix("bytes ")?;
+    rest.split_once('-')?.0.parse().ok()
 }
 
 /// Path of the partial download for `dest`.
@@ -219,13 +227,36 @@ pub async fn download_with_resume(
 
     let client = reqwest::Client::builder()
         .user_agent("yllama/0.1")
+        .connect_timeout(std::time::Duration::from_secs(30))
         .build()?;
-    let mut request = client.get(url);
-    if resume_offset > 0 {
-        request = request.header("Range", format!("bytes={resume_offset}-"));
+
+    // Fetch, validating a 206's Content-Range against the resume offset.
+    // A mismatched start means the partial file is untrustworthy: discard
+    // it and fetch the whole file again.
+    let mut resp = client
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("GET {url}"))?;
+    if resume_offset > 0 && resp.status().as_u16() == 206 {
+        match resp
+            .headers()
+            .get("Content-Range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_start)
+        {
+            Some(start) if start == resume_offset => {}
+            _ => {
+                tokio::fs::remove_file(&tmp_path).await.ok();
+                resp = client
+                    .get(url)
+                    .send()
+                    .await
+                    .with_context(|| format!("GET {url} (restart)"))?;
+            }
+        }
     }
-    let resp = request.send().await.with_context(|| format!("GET {url}"))?;
-    if !resp.status().is_success() {
+    if !resp.status().is_success() && resp.status().as_u16() != 206 {
         bail!("Download failed: HTTP {}", resp.status());
     }
 
@@ -276,6 +307,16 @@ pub async fn download_with_resume(
     file.flush().await?;
     drop(file);
 
+    // A short body must not be promoted to a "complete" file: keep the
+    // partial and let the next attempt resume from it.
+    if let Some(total) = total {
+        if downloaded != total {
+            bail!(
+                "Download of {url} incomplete ({downloaded} of {total} bytes); \
+                 the partial file is kept for resume"
+            );
+        }
+    }
     tokio::fs::rename(&tmp_path, dest).await?;
     let size = tokio::fs::metadata(dest).await?.len();
     on_event(&DownloadEvent::Finished {
@@ -284,4 +325,168 @@ pub async fn download_with_resume(
         size,
     });
     Ok(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    const BODY: &[u8] = b"0123456789abcdefghij"; // 20 bytes
+
+    /// One-shot HTTP server: reads one request, replies per `mode`, then
+    /// exits. Modes: "range" honors Range; "wrong-start" answers 206 from
+    /// 0; "ignore" answers 200 with the whole body; "short" truncates.
+    fn serve_once(mode: String) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]);
+            let range = request
+                .lines()
+                .find(|l| l.to_lowercase().starts_with("range:"))
+                .and_then(|l| l.split_once(':').map(|(_, v)| v.trim().to_string()));
+            let (status, body): (&str, Vec<u8>) = match mode.as_str() {
+                "range" => match range.as_deref() {
+                    Some(r) if r.starts_with("bytes=") => {
+                        let start: usize = r[6..].split('-').next().unwrap().parse().unwrap();
+                        ("206 Partial Content", BODY[start..].to_vec())
+                    }
+                    _ => ("200 OK", BODY.to_vec()),
+                },
+                "wrong-start" => ("206 Partial Content", BODY.to_vec()),
+                "ignore" => ("200 OK", BODY.to_vec()),
+                "short" => ("200 OK", BODY[..10].to_vec()),
+                _ => unreachable!(),
+            };
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        port
+    }
+
+    fn events() -> impl FnMut(&DownloadEvent) -> bool {
+        |_| true
+    }
+
+    #[tokio::test]
+    async fn fresh_download_writes_the_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("m.gguf");
+        let port = serve_once("range".into());
+        let mut on_event = events();
+        let size = download_with_resume(
+            &format!("http://127.0.0.1:{port}/m"),
+            &dest,
+            FileKind::Model,
+            "m",
+            &mut on_event,
+        )
+        .await
+        .unwrap();
+        assert_eq!(size, BODY.len() as u64);
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+    }
+
+    #[tokio::test]
+    async fn resume_appends_from_the_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("m.gguf");
+        std::fs::write(partial_path(&dest), &BODY[..10]).unwrap();
+        let port = serve_once("range".into());
+        let mut on_event = events();
+        let size = download_with_resume(
+            &format!("http://127.0.0.1:{port}/m"),
+            &dest,
+            FileKind::Model,
+            "m",
+            &mut on_event,
+        )
+        .await
+        .unwrap();
+        assert_eq!(size, BODY.len() as u64);
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+    }
+
+    #[tokio::test]
+    async fn mismatched_content_range_restarts_from_zero() {
+        // First request gets a bogus 206; the restart must fetch the whole
+        // body. serve_once answers one request, so serve a second listener
+        // for the restart via two sequential accepts on one listener.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (i, res) in listener.incoming().enumerate().take(2) {
+                let mut stream = res.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let _ = n;
+                let (status, body) = if i == 0 {
+                    ("206 Partial Content", BODY.to_vec())
+                } else {
+                    ("200 OK", BODY.to_vec())
+                };
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(header.as_bytes()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("m.gguf");
+        std::fs::write(partial_path(&dest), &BODY[..10]).unwrap();
+        let mut on_event = events();
+        let size = download_with_resume(
+            &format!("http://127.0.0.1:{port}/m"),
+            &dest,
+            FileKind::Model,
+            "m",
+            &mut on_event,
+        )
+        .await
+        .unwrap();
+        assert_eq!(size, BODY.len() as u64);
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+    }
+
+    #[tokio::test]
+    async fn truncated_body_keeps_the_partial_and_errors() {
+        // Server declares 20 bytes but sends 10 and closes: the transfer
+        // must fail without promoting the partial to a complete file.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            stream.write_all(&BODY[..10]).unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("m.gguf");
+        let mut on_event = events();
+        let result = download_with_resume(
+            &format!("http://127.0.0.1:{port}/m"),
+            &dest,
+            FileKind::Model,
+            "m",
+            &mut on_event,
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read(partial_path(&dest)).unwrap().len(), 10);
+    }
 }

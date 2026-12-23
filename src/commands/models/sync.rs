@@ -18,6 +18,7 @@ use yllama_core::{gguf, registry};
 /// 3. Any registered file missing from disk is re-fetched, so a models
 ///    directory that was pruned by hand heals instead of failing at serve time.
 pub async fn run() -> Result<()> {
+    let _lock = manifest::store().lock()?;
     let mut entries = manifest::load()?;
     if entries.is_empty() {
         println!("No models registered. Use `yllama models add <hf-url>` to add one.");

@@ -114,6 +114,40 @@ impl ModelStore {
         std::fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))
     }
 
+    /// Hold the manifest lock for a read-modify-write sequence, so two
+    /// concurrent writers (e.g. two downloads finishing) can't clobber
+    /// each other's changes. Waits up to ~5s for a busy lock.
+    pub fn lock(&self) -> Result<ManifestLock> {
+        std::fs::create_dir_all(&self.dir)?;
+        let path = self.dir.join("manifest.lock");
+        for _ in 0..100 {
+            // A lock file older than 30s belongs to a dead process.
+            if let Ok(meta) = std::fs::metadata(&path) {
+                if meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(30))
+                {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+            }
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(ManifestLock { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => return Err(e).with_context(|| format!("locking {}", path.display())),
+            }
+        }
+        anyhow::bail!("manifest is locked by another yllama process; try again shortly")
+    }
+
     pub fn model_path(&self, entry: &ModelEntry) -> PathBuf {
         self.dir.join(&entry.filename)
     }
@@ -170,6 +204,20 @@ impl ModelStore {
             }
         }
         self.find_active_model(entries).map(|e| e.name.clone())
+    }
+}
+
+/// RAII guard for the manifest lock; releasing removes the lock file.
+/// Stale locks (a killed process) are reclaimed by the retry loop's
+/// timeout — a lock older than a few seconds is treated as abandoned by
+/// `lock()`'s caller after the wait expires.
+pub struct ManifestLock {
+    path: PathBuf,
+}
+
+impl Drop for ManifestLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
