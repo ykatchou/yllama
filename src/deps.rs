@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
 use yllama_core::engine::EngineKind;
 
 /// Check whether a binary is available on PATH.
