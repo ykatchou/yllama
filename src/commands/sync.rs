@@ -18,6 +18,6 @@ pub async fn run(cfg: &Config) -> Result<()> {
     let manifest_entries = manifest::load().unwrap_or_default();
 
     vibe_config::sync_with_models(&base_url, &models, &manifest_entries)?;
-    println!("Updated {}", vibe_config::vibe_config_path().display());
+    println!("Updated {}", vibe_config::vibe_config_path()?.display());
     Ok(())
 }

@@ -138,19 +138,6 @@ pub fn register(store: &ModelStore, entry: ModelEntry) -> Result<ModelEntry> {
     Ok(entry)
 }
 
-/// Checks run on a GGUF on disk before it is brought into the models
-/// directory, so a file llama-server can never load isn't copied first.
-pub fn check_local(src: &Path) -> Result<()> {
-    match gguf::architecture_local(src) {
-        Ok(arch) => match gguf::unsupported_reason(&arch) {
-            Some(reason) => bail!("{reason}"),
-            None => Ok(()),
-        },
-        // An unreadable header is not evidence against the model.
-        Err(_) => Ok(()),
-    }
-}
-
 /// Manifest entry for a GGUF that is already inside the models directory
 /// (copied, linked, or imported there by the front-end). `source` is the
 /// original location shown to the user; `mmproj_filename` a projector that

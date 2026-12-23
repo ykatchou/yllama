@@ -27,41 +27,48 @@ pub fn parse_extra_args(args: &[String]) -> ModelParams {
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        match arg {
+        // Split `--flag=value` so both spellings are recognised.
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) if f.starts_with('-') => (f, Some(v)),
+            _ => (arg, None),
+        };
+        let next = inline.or_else(|| args.get(i + 1).map(String::as_str));
+        let advance = if inline.is_some() { 1 } else { 2 };
+        match flag {
             "-c" | "--ctx-size" => {
-                if let Some(val) = args.get(i + 1) {
-                    if let Ok(n) = val.parse::<u32>() {
+                if let Some(v) = next {
+                    if let Ok(n) = v.parse::<u32>() {
                         params.context_size = Some(n);
                     }
                 }
-                i += 2;
+                i += advance;
                 continue;
             }
             "--temp" => {
-                if let Some(val) = args.get(i + 1) {
-                    if let Ok(v) = val.parse::<f64>() {
+                if let Some(v) = next {
+                    if let Ok(v) = v.parse::<f64>() {
                         params.temperature = Some(v);
                     }
                 }
-                i += 2;
+                i += advance;
                 continue;
             }
             "--top-k" => {
-                if let Some(val) = args.get(i + 1) {
-                    if let Ok(n) = val.parse::<i32>() {
+                if let Some(v) = next {
+                    if let Ok(n) = v.parse::<i32>() {
                         params.top_k = Some(n);
                     }
                 }
-                i += 2;
+                i += advance;
                 continue;
             }
             "--top-p" => {
-                if let Some(val) = args.get(i + 1) {
-                    if let Ok(v) = val.parse::<f64>() {
+                if let Some(v) = next {
+                    if let Ok(v) = v.parse::<f64>() {
                         params.top_p = Some(v);
                     }
                 }
-                i += 2;
+                i += advance;
                 continue;
             }
             _ => {}
@@ -71,11 +78,13 @@ pub fn parse_extra_args(args: &[String]) -> ModelParams {
     params
 }
 
-pub fn vibe_config_path() -> PathBuf {
-    dirs::home_dir()
-        .expect("no home dir")
+pub fn vibe_config_path() -> Result<PathBuf> {
+    Ok(crate::config::yllama_dir()
+        .ok()
+        .and_then(|d| d.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default())
         .join(".vibe")
-        .join("config.toml")
+        .join("config.toml"))
 }
 
 pub async fn fetch_models(base_url: &str) -> Result<Vec<Value>> {
@@ -100,7 +109,7 @@ pub fn sync_with_models(
     models: &[Value],
     manifest_entries: &[crate::manifest::ModelEntry],
 ) -> Result<()> {
-    let path = vibe_config_path();
+    let path = vibe_config_path()?;
     let config: toml::Value = if path.exists() {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
@@ -119,7 +128,18 @@ pub fn sync_with_models(
 pub fn dump_toml_value(val: &toml::Value) -> String {
     match val {
         toml::Value::String(s) => {
-            let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
+            let mut escaped = String::with_capacity(s.len() + 2);
+            for ch in s.chars() {
+                match ch {
+                    '\\' => escaped.push_str("\\\\"),
+                    '"' => escaped.push_str("\\\""),
+                    '\n' => escaped.push_str("\\n"),
+                    '\t' => escaped.push_str("\\t"),
+                    '\r' => escaped.push_str("\\r"),
+                    c if c.is_control() => escaped.push_str(&format!("\\u{:04X}", c as u32)),
+                    c => escaped.push(c),
+                }
+            }
             format!("\"{escaped}\"")
         }
         toml::Value::Integer(n) => n.to_string(),
@@ -286,4 +306,49 @@ fn rebuild(
     }
 
     lines.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_extra_args_separate_and_inline_forms() {
+        let p = parse_extra_args(&strs(&["-c", "8192", "--temp", "0.5", "--top-k", "40"]));
+        assert_eq!(p.context_size, Some(8192));
+        assert_eq!(p.temperature, Some(0.5));
+        assert_eq!(p.top_k, Some(40));
+
+        let p = parse_extra_args(&strs(&[
+            "--ctx-size=16384",
+            "--temp=0.9",
+            "--top-k=20",
+            "--top-p=0.95",
+        ]));
+        assert_eq!(p.context_size, Some(16384));
+        assert_eq!(p.temperature, Some(0.9));
+        assert_eq!(p.top_k, Some(20));
+        assert_eq!(p.top_p, Some(0.95));
+
+        // Garbage values are skipped, not fatal.
+        let p = parse_extra_args(&strs(&["--temp", "hot", "-c", "big"]));
+        assert_eq!(p.temperature, None);
+        assert_eq!(p.context_size, None);
+    }
+
+    #[test]
+    fn dump_toml_value_escapes_control_chars() {
+        assert_eq!(
+            dump_toml_value(&toml::Value::String("a\nb\t\"q\"\\".into())),
+            "\"a\\nb\\t\\\"q\\\"\\\\\""
+        );
+        assert_eq!(dump_toml_value(&toml::Value::Integer(42)), "42");
+        assert_eq!(dump_toml_value(&toml::Value::Float(0.5)), "0.5");
+        assert_eq!(dump_toml_value(&toml::Value::Float(1.0)), "1.0");
+        assert_eq!(dump_toml_value(&toml::Value::Boolean(true)), "true");
+    }
 }

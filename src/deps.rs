@@ -86,37 +86,6 @@ fn hermes_instructions() -> String {
 
 /// Check all known yllama dependencies and return a combined error if any are missing.
 #[allow(dead_code)]
-pub fn check_all() -> Result<()> {
-    let mut missing = Vec::new();
-
-    if check_binary("llama-server").is_err() {
-        missing.push("llama-server");
-    }
-    if check_binary("claude").is_err() {
-        // Also check the alias
-        if check_binary("claude-code").is_err() {
-            missing.push("claude");
-        }
-    }
-    // vibe is optional — only check if we're about to use it
-    let _ = check_binary("vibe");
-
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        let msg = missing
-            .iter()
-            .map(|b| format!("  - {b}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        bail!(
-            "Missing dependencies:\n{msg}\n\n\
-             Install them before using yllama integrations (vibe, claude).\n\
-             Run `yllama serve` first — it only requires llama-server."
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
