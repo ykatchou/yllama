@@ -94,6 +94,29 @@ pub enum ModelLayout {
     Directory,
 }
 
+/// Reasoning effort requested via `--thinking`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasoningLevel {
+    Off,
+    Low,
+    Medium,
+    High,
+    Max,
+}
+
+impl ReasoningLevel {
+    /// The value llama-server's `--reasoning-effort` accepts for this level.
+    pub fn effort_name(self) -> &'static str {
+        match self {
+            ReasoningLevel::Off => "off",
+            ReasoningLevel::Low => "low",
+            ReasoningLevel::Medium => "medium",
+            ReasoningLevel::High => "high",
+            ReasoningLevel::Max => "max",
+        }
+    }
+}
+
 /// What a front-end asks an engine to launch.
 #[derive(Debug, Clone)]
 pub struct LaunchSpec<'a> {
@@ -103,8 +126,8 @@ pub struct LaunchSpec<'a> {
     pub port: u16,
     /// CPU threads, for engines that take the setting.
     pub threads: Option<usize>,
-    /// Reasoning on or off; `None` leaves the engine's own default.
-    pub reasoning: Option<bool>,
+    /// Reasoning effort; `None` leaves the engine's own default.
+    pub reasoning: Option<ReasoningLevel>,
     /// Flags from the caller (CLI after `--`), forwarded verbatim and placed
     /// last so they win over the model's own defaults.
     pub extra: &'a [String],

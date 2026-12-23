@@ -1,6 +1,8 @@
 //! llama.cpp's `llama-server`: GGUF models, `/health`, `/props`.
 
-use super::{has_flag, Engine, EngineKind, Launch, LaunchSpec, ModelLayout, ServerInfo};
+use super::{
+    has_flag, Engine, EngineKind, Launch, LaunchSpec, ModelLayout, ReasoningLevel, ServerInfo,
+};
 use crate::manifest::{ModelEntry, ModelStore};
 use crate::serve;
 
@@ -147,7 +149,7 @@ mod tests {
             host: "127.0.0.1",
             port: 4200,
             threads: Some(6),
-            reasoning: Some(false),
+            reasoning: Some(ReasoningLevel::Off),
             extra,
         }
     }

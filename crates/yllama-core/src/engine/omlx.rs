@@ -7,7 +7,8 @@
 use std::path::Path;
 
 use super::{
-    basename, has_flag, Engine, EngineKind, Launch, LaunchSpec, Mlx, ModelLayout, ServerInfo,
+    basename, has_flag, Engine, EngineKind, Launch, LaunchSpec, Mlx, ModelLayout, ReasoningLevel,
+    ServerInfo,
 };
 use crate::manifest::{ModelEntry, ModelStore};
 
@@ -55,7 +56,7 @@ impl Engine for Omlx {
 
         let mut hints =
             vec!["oMLX loads the model on its first request, so that one is slow.".to_string()];
-        if spec.reasoning == Some(false) {
+        if spec.reasoning == Some(ReasoningLevel::Off) {
             hints.push(
                 "oMLX sets thinking per model (`enable_thinking` in \
                  ~/.omlx/model_settings.json) or per request — not at launch."
@@ -157,7 +158,7 @@ mod tests {
             host: "127.0.0.1",
             port: 4200,
             threads: Some(6),
-            reasoning: Some(false),
+            reasoning: Some(ReasoningLevel::Off),
             extra,
         }
     }

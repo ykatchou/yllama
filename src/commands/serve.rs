@@ -1,5 +1,5 @@
 use anyhow::Result;
-use yllama_core::engine::EngineKind;
+use yllama_core::engine::{EngineKind, ReasoningLevel as CoreReasoning};
 
 use crate::{commands::select_model, config::Config, instances, manifest, server, ReasoningLevel};
 
@@ -97,7 +97,13 @@ pub async fn run(
     let plan = server::plan(
         cfg,
         &entry,
-        Some(thinking != ReasoningLevel::Off),
+        Some(match thinking {
+            ReasoningLevel::Off => CoreReasoning::Off,
+            ReasoningLevel::Low => CoreReasoning::Low,
+            ReasoningLevel::Medium => CoreReasoning::Medium,
+            ReasoningLevel::High => CoreReasoning::High,
+            ReasoningLevel::Max => CoreReasoning::Max,
+        }),
         cli_extra_args,
     )?;
     server::print_notes(&plan);

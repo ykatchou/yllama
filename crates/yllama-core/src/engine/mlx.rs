@@ -4,7 +4,10 @@
 
 use std::path::Path;
 
-use super::{basename, has_flag, Engine, EngineKind, Launch, LaunchSpec, ModelLayout, ServerInfo};
+use super::{
+    basename, has_flag, Engine, EngineKind, Launch, LaunchSpec, ModelLayout, ReasoningLevel,
+    ServerInfo,
+};
 use crate::manifest::{ModelEntry, ModelStore};
 
 pub struct Mlx;
@@ -72,7 +75,9 @@ impl Engine for Mlx {
         // Thinking is a chat-template switch here, not a server flag. Templates
         // that know it (Qwen3.x and kin) think by default, so only "off" needs
         // saying; others ignore the extra variable.
-        if spec.reasoning == Some(false) && !has_flag(&flags, &["--chat-template-args"]) {
+        if spec.reasoning == Some(ReasoningLevel::Off)
+            && !has_flag(&flags, &["--chat-template-args"])
+        {
             args.extend([
                 "--chat-template-args".to_string(),
                 r#"{"enable_thinking":false}"#.to_string(),
@@ -176,7 +181,7 @@ mod tests {
         .unwrap()
     }
 
-    fn spec<'a>(reasoning: Option<bool>, extra: &'a [String]) -> LaunchSpec<'a> {
+    fn spec<'a>(reasoning: Option<ReasoningLevel>, extra: &'a [String]) -> LaunchSpec<'a> {
         LaunchSpec {
             model: Path::new("/models/mlx/q"),
             host: "127.0.0.1",
@@ -194,7 +199,7 @@ mod tests {
         let launch = Mlx.launch(
             &store,
             &entry(&["--top-k", "20"]),
-            &spec(Some(false), &extra),
+            &spec(Some(ReasoningLevel::Off), &extra),
         );
         assert_eq!(
             launch.args,
@@ -221,7 +226,11 @@ mod tests {
     fn launch_with_reasoning_and_caller_overrides() {
         let store = ModelStore::new("/models");
         let extra = strs(&["--port", "4300", "--max-tokens", "1000"]);
-        let launch = Mlx.launch(&store, &entry(&[]), &spec(Some(true), &extra));
+        let launch = Mlx.launch(
+            &store,
+            &entry(&[]),
+            &spec(Some(ReasoningLevel::High), &extra),
+        );
         assert!(!launch.args.contains(&"4200".to_string()));
         assert!(!launch.args.contains(&"32768".to_string()));
         assert!(!launch.args.contains(&"--chat-template-args".to_string()));

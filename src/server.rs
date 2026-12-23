@@ -41,7 +41,7 @@ pub struct Plan {
 pub fn plan(
     cfg: &Config,
     entry: &ModelEntry,
-    reasoning: Option<bool>,
+    reasoning: Option<yllama_core::engine::ReasoningLevel>,
     extra: &[String],
 ) -> Result<Plan> {
     let engine = entry.engine.engine();
