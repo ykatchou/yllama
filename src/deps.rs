@@ -20,7 +20,7 @@ fn install_instructions(bin: &str) -> String {
         "llama-server" | "llama-cpp" => EngineKind::LlamaCpp.engine().install_hint(),
         "mlx_lm.server" => EngineKind::Mlx.engine().install_hint(),
         "omlx" => EngineKind::Omlx.engine().install_hint(),
-        "claude" | "claude-code" => claude_code_instructions(),
+        "claude" => claude_code_instructions(),
         "vibe" => vibe_instructions(),
         "pi" => pi_instructions(),
         "hermes" => hermes_instructions(),

@@ -7,9 +7,7 @@ pub async fn run(cfg: &Config, folder: Option<PathBuf>, extra_args: &[String]) -
     let folder = folder.unwrap_or_else(|| std::env::current_dir().expect("no cwd"));
 
     // Check that claude binary is available
-    deps::check_binary("claude")
-        .or_else(|_| deps::check_binary("claude-code"))
-        .with_context(|| "Claude Code binary not found on PATH")?;
+    deps::check_binary("claude").with_context(|| "Claude Code binary not found on PATH")?;
 
     // Ensure a server is running, auto-start one if needed
     let running = server::ensure_running(cfg).await?;
