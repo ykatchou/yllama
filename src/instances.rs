@@ -77,9 +77,14 @@ pub fn log_path(port: u16) -> PathBuf {
 
 pub fn register(rec: &Record) -> Result<()> {
     std::fs::create_dir_all(instances_dir())?;
+    // Write to a temp file and rename, so a crash mid-write never leaves a
+    // half-written record that `discover` would drop as corrupt.
     let path = record_path(rec.port);
-    std::fs::write(&path, serde_json::to_string_pretty(rec)?)
-        .with_context(|| format!("writing {}", path.display()))
+    let tmp = instances_dir().join(format!("{}.json.tmp", rec.port));
+    std::fs::write(&tmp, serde_json::to_string_pretty(rec)?)
+        .with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path)
+        .with_context(|| format!("renaming {} -> {}", tmp.display(), path.display()))
 }
 
 pub fn unregister(port: u16) {
@@ -160,16 +165,21 @@ fn parse_ps(output: &str, engines: &[(EngineKind, String)]) -> Vec<Proc> {
         .collect()
 }
 
-fn scan_processes(cfg: &Config) -> Vec<Proc> {
-    let Ok(out) = std::process::Command::new("ps")
+/// The server processes in the process table. An `Err` means `ps` itself
+/// failed — callers must not mistake that for "no servers running".
+fn scan_processes(cfg: &Config) -> Result<Vec<Proc>> {
+    let out = std::process::Command::new("ps")
         .args(["-axo", "pid=,etime=,command="])
         .output()
-    else {
-        return vec![];
-    };
+        .context("running `ps`")?;
     let engines: Vec<(EngineKind, String)> =
         EngineKind::ALL.iter().map(|&k| (k, cfg.bin(k))).collect();
-    parse_ps(&String::from_utf8_lossy(&out.stdout), &engines)
+    Ok(parse_ps(&String::from_utf8_lossy(&out.stdout), &engines))
+}
+
+/// Whether `pid` is currently a recognised server process (not just alive).
+pub fn is_server_pid(cfg: &Config, pid: u32) -> bool {
+    scan_processes(cfg).is_ok_and(|procs| procs.iter().any(|p| p.pid == pid))
 }
 
 /// Best-effort model name for a server yllama didn't record: the manifest
@@ -198,9 +208,26 @@ fn guess_model(
 }
 
 /// Every server currently running, sorted by port. Prunes registry
-/// records whose process has exited.
+/// records whose process has exited. If `ps` itself fails, the records
+/// are returned unpruned rather than treated as all dead.
 pub fn discover(cfg: &Config) -> Vec<Instance> {
-    let procs = scan_processes(cfg);
+    let Ok(procs) = scan_processes(cfg) else {
+        return load_records()
+            .into_iter()
+            .map(|rec| Instance {
+                pid: rec.pid,
+                engine: rec.engine,
+                host: rec.host,
+                port: rec.port,
+                model: rec.model,
+                model_path: Some(rec.model_path),
+                args: rec.args,
+                log: rec.log,
+                uptime_secs: None,
+                tracked: true,
+            })
+            .collect();
+    };
     let entries = manifest::load().unwrap_or_default();
     let mut out = Vec::new();
 

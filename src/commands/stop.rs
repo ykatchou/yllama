@@ -12,7 +12,7 @@ pub fn run(cfg: &Config, target: Option<&str>, all: bool) -> Result<()> {
         }
         let mut failed = 0;
         for inst in &running {
-            if let Err(e) = server::stop_instance(inst) {
+            if let Err(e) = server::stop_instance(cfg, inst) {
                 eprintln!("{e:#}");
                 failed += 1;
             }
@@ -22,5 +22,5 @@ pub fn run(cfg: &Config, target: Option<&str>, all: bool) -> Result<()> {
         }
         return Ok(());
     }
-    server::stop_instance(instances::select(&running, target)?)
+    server::stop_instance(cfg, instances::select(&running, target)?)
 }

@@ -229,10 +229,15 @@ pub fn spawn_daemon(plan: &Plan) -> Result<std::process::Child> {
         });
     }
 
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .with_context(|| format!("launching {}", plan.bin))?;
-    instances::register(&record(plan, child.id(), Some(log)))?;
+    if let Err(e) = instances::register(&record(plan, child.id(), Some(log))) {
+        // Don't orphan a server yllama then can't track or stop.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
     Ok(child)
 }
 
@@ -246,11 +251,15 @@ pub fn spawn_foreground(plan: &Plan) -> Result<std::process::Child> {
 
     check_engine(&plan.cfg, plan.engine)?;
 
-    let child = command(plan)
+    let mut child = command(plan)
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("launching {}", plan.bin))?;
-    instances::register(&record(plan, child.id(), None))?;
+    if let Err(e) = instances::register(&record(plan, child.id(), None)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
     Ok(child)
 }
 
@@ -289,8 +298,16 @@ pub fn wait_foreground(mut child: std::process::Child, engine: EngineKind) -> Re
 
 /// Stop one server: SIGTERM first so it can shut down cleanly, SIGKILL if
 /// it is still around after a grace period.
-pub fn stop_instance(inst: &instances::Instance) -> Result<()> {
+pub fn stop_instance(cfg: &Config, inst: &instances::Instance) -> Result<()> {
     let pid = inst.pid;
+    // The record may be stale and the OS may have recycled the PID — only
+    // signal a process that is still a server.
+    if !instances::is_server_pid(cfg, pid) {
+        if inst.tracked {
+            instances::unregister(inst.port);
+        }
+        bail!("PID {pid} is no longer a server process; record pruned.");
+    }
     if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } != 0 {
         let err = std::io::Error::last_os_error();
         if !pid_alive(pid) {
@@ -309,6 +326,13 @@ pub fn stop_instance(inst: &instances::Instance) -> Result<()> {
             inst.engine
         );
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while pid_alive(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if pid_alive(pid) {
+            bail!("PID {pid} is still running after SIGKILL — stop it manually.");
+        }
     }
 
     if inst.tracked {
