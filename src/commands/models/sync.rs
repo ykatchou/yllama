@@ -18,7 +18,7 @@ use yllama_core::{gguf, registry};
 /// 3. Any registered file missing from disk is re-fetched, so a models
 ///    directory that was pruned by hand heals instead of failing at serve time.
 pub async fn run() -> Result<()> {
-    let _lock = manifest::store().lock()?;
+    let _lock = manifest::store()?.lock()?;
     let mut entries = manifest::load()?;
     if entries.is_empty() {
         println!("No models registered. Use `yllama models add <hf-url>` to add one.");
@@ -49,7 +49,7 @@ pub async fn run() -> Result<()> {
         if manifest::is_local(entry) {
             continue;
         }
-        for (label, path) in registry::missing_files(&manifest::store(), entry) {
+        for (label, path) in registry::missing_files(&manifest::store()?, entry) {
             println!(
                 "'{}': {label} is missing from disk ({}).",
                 entry.name,
@@ -235,7 +235,8 @@ fn link_local_mmproj(src: &Path) -> Result<String> {
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .ok_or_else(|| anyhow::anyhow!("Cannot derive a filename from {}", src.display()))?;
-    let dest = manifest::models_dir().join(&filename);
+    let models_dir = manifest::models_dir()?;
+    let dest = models_dir.join(&filename);
     if dest.exists() {
         println!(
             "  Vision: projector already in place at {}.",
@@ -243,7 +244,7 @@ fn link_local_mmproj(src: &Path) -> Result<String> {
         );
         return Ok(filename);
     }
-    std::fs::create_dir_all(manifest::models_dir())?;
+    std::fs::create_dir_all(&models_dir)?;
     add::link_into_models_dir(src, &dest)?;
     println!("  Linked {} -> {}", dest.display(), src.display());
     Ok(filename)

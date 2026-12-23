@@ -4,7 +4,7 @@ use yllama_core::registry;
 use crate::manifest;
 
 pub fn run(name: &str) -> Result<()> {
-    let report = registry::delete(&manifest::store(), name)?;
+    let report = registry::delete(&manifest::store()?, name)?;
     if report.removed.is_empty() {
         println!("No file on disk (already removed or never downloaded).");
     }

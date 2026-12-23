@@ -184,7 +184,7 @@ pub async fn run(
         None => registry::default_name(&filename),
     };
 
-    let mut entries = manifest::load()?;
+    let entries = manifest::load()?;
 
     if let Some(entry) = manifest::find(&entries, &name) {
         // Model already registered — download if not already done.
@@ -247,7 +247,7 @@ pub async fn run(
     }
 
     registry::register(
-        &manifest::store(),
+        &manifest::store()?,
         inspection.into_entry(&name, use_variant),
     )?;
     println!("Added model '{name}'.");
@@ -272,7 +272,7 @@ async fn add_directory_repo(
         .unwrap_or_else(|| repo_id.rsplit('/').next().unwrap_or(repo_id).to_string());
     if manifest::find(&manifest::load()?, &name).is_none() {
         registry::register(
-            &manifest::store(),
+            &manifest::store()?,
             registry::directory_entry(&name, repo_id, engine),
         )?;
         println!(
@@ -318,7 +318,7 @@ fn add_local_dir(src: &Path, name_override: Option<&str>, engine: EngineKind) ->
     entry.size_bytes = Some(registry::disk_size(&src));
     entry.local_source = Some(src.display().to_string());
 
-    let dest = manifest::models_dir().join(&entry.filename);
+    let dest = manifest::models_dir()?.join(&entry.filename);
     if std::fs::symlink_metadata(&dest).is_ok() {
         bail!(
             "{} already exists. Pick another name with --name.",
@@ -330,7 +330,7 @@ fn add_local_dir(src: &Path, name_override: Option<&str>, engine: EngineKind) ->
     }
     let size = entry.size_bytes.unwrap_or(0);
     link_into_models_dir(&src, &dest)?;
-    registry::register(&manifest::store(), entry)?;
+    registry::register(&manifest::store()?, entry)?;
     println!("Linked {} -> {}", dest.display(), src.display());
     println!(
         "\nAdded model '{name}' ({engine}, {}). Run `yllama serve {name}` to start inference.",
@@ -370,7 +370,7 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         Err(e) => eprintln!("Could not read the model header ({e:#}) — continuing."),
     }
 
-    let _lock = manifest::store().lock()?;
+    let _lock = manifest::store()?.lock()?;
     let mut entries = manifest::load()?;
     if manifest::find(&entries, &name).is_some() {
         bail!(
@@ -390,8 +390,9 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         );
     }
 
-    let dest = manifest::models_dir().join(&filename);
-    std::fs::create_dir_all(manifest::models_dir())?;
+    let models_dir = manifest::models_dir()?;
+    let dest = models_dir.join(&filename);
+    std::fs::create_dir_all(&models_dir)?;
 
     let size = std::fs::metadata(&src)?.len();
 
@@ -399,7 +400,9 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
         // Already sitting in the models directory — just register it in place.
         println!(
             "'{filename}' is already in {} — registering in place.",
-            manifest::models_dir().display()
+            manifest::models_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default()
         );
     } else if dest.exists() {
         bail!(
@@ -449,7 +452,7 @@ async fn add_local(src: &Path, name_override: Option<&str>, mode: LocalMode) -> 
     };
 
     entries.push(registry::local_entry(
-        &manifest::store(),
+        &manifest::store()?,
         &name,
         &filename,
         &src.display().to_string(),
@@ -474,7 +477,7 @@ async fn bring_in_mmproj(src: &Path, mode: LocalMode) -> Result<String> {
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .ok_or_else(|| anyhow::anyhow!("Cannot derive a filename from {}", src.display()))?;
-    let dest = manifest::models_dir().join(&filename);
+    let dest = manifest::models_dir()?.join(&filename);
 
     if dest == src || dest.exists() {
         println!("Vision: projector already in place at {}", dest.display());
@@ -505,7 +508,9 @@ async fn copy_into_models_dir(src: &Path, dest: &Path, size: u64) -> Result<()> 
     pb.set_message(format!(
         "Copying {} into {}",
         manifest::format_bytes(size),
-        manifest::models_dir().display()
+        manifest::models_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default()
     ));
 
     let (from, to) = (src.to_path_buf(), dest.to_path_buf());

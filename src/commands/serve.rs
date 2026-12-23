@@ -12,12 +12,14 @@ async fn already_running(cfg: &Config) -> Option<String> {
     server::is_running(cfg).await.then(|| "?".to_string())
 }
 
-/// First port above `from` that no known server is using.
+/// First port above `from` that no known server is using and that is
+/// actually bindable (an untracked server or another process may hold a
+/// port `discover` never saw).
 fn next_free_port(cfg: &Config, from: u16) -> u16 {
     let used: Vec<u16> = instances::discover(cfg).iter().map(|i| i.port).collect();
     (from.saturating_add(1)..u16::MAX)
-        .find(|p| !used.contains(p))
-        .unwrap_or(from)
+        .find(|p| !used.contains(p) && std::net::TcpListener::bind((cfg.host.as_str(), *p)).is_ok())
+        .unwrap_or_else(|| from.saturating_add(1))
 }
 
 fn report_already_running(cfg: &Config, running: &str, wanted: Option<&str>) {

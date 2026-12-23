@@ -33,7 +33,10 @@ pub fn run() -> Result<()> {
     for e in &entries {
         // A registered model whose file vanished (deleted by hand, or a link
         // whose target moved) would otherwise still read as "downloaded".
-        let status = match (e.downloaded, manifest::model_path(e).exists()) {
+        let status = match (
+            e.downloaded,
+            manifest::model_path(e).is_ok_and(|p| p.exists()),
+        ) {
             (true, true) => "downloaded",
             (true, false) => "missing",
             (false, _) => "not downloaded",

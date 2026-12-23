@@ -4,7 +4,7 @@ use yllama_core::registry;
 use crate::{instances, manifest};
 
 pub fn run(old: &str, new: &str) -> Result<()> {
-    registry::rename(&manifest::store(), old, new)?;
+    registry::rename(&manifest::store()?, old, new)?;
     println!("Renamed '{old}' to '{new}'.");
     // Servers already running keep answering to `status` / `stop` / `attach`
     // under the model's current name.

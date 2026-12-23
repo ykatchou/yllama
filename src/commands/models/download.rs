@@ -13,7 +13,9 @@ pub async fn run(name: &str) -> Result<()> {
                 if *kind == FileKind::Model {
                     println!(
                         "Model '{label}' is already downloaded at {}",
-                        manifest::models_dir().display()
+                        manifest::models_dir()
+                            .map(|d| d.display().to_string())
+                            .unwrap_or_default()
                     );
                 }
             }
@@ -63,7 +65,7 @@ pub async fn run(name: &str) -> Result<()> {
         true
     };
 
-    match download::download_model(&manifest::store(), name, &mut on_event).await? {
+    match download::download_model(&manifest::store()?, name, &mut on_event).await? {
         DownloadOutcome::LocalFile { source } => println!(
             "Model '{name}' was registered from a local file ({source}) — nothing to download."
         ),

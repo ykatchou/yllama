@@ -62,25 +62,25 @@ impl Instance {
     }
 }
 
-pub fn instances_dir() -> PathBuf {
-    yllama_dir().join("instances")
+pub fn instances_dir() -> Result<PathBuf> {
+    Ok(yllama_dir()?.join("instances"))
 }
 
-fn record_path(port: u16) -> PathBuf {
-    instances_dir().join(format!("{port}.json"))
+fn record_path(port: u16) -> Result<PathBuf> {
+    Ok(instances_dir()?.join(format!("{port}.json")))
 }
 
 /// Per-port log file, so two daemons never interleave their output.
-pub fn log_path(port: u16) -> PathBuf {
-    yllama_dir().join("logs").join(format!("{port}.log"))
+pub fn log_path(port: u16) -> Result<PathBuf> {
+    Ok(yllama_dir()?.join("logs").join(format!("{port}.log")))
 }
 
 pub fn register(rec: &Record) -> Result<()> {
-    std::fs::create_dir_all(instances_dir())?;
+    std::fs::create_dir_all(instances_dir()?)?;
     // Write to a temp file and rename, so a crash mid-write never leaves a
     // half-written record that `discover` would drop as corrupt.
-    let path = record_path(rec.port);
-    let tmp = instances_dir().join(format!("{}.json.tmp", rec.port));
+    let path = record_path(rec.port)?;
+    let tmp = instances_dir()?.join(format!("{}.json.tmp", rec.port));
     std::fs::write(&tmp, serde_json::to_string_pretty(rec)?)
         .with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, &path)
@@ -88,11 +88,13 @@ pub fn register(rec: &Record) -> Result<()> {
 }
 
 pub fn unregister(port: u16) {
-    let _ = std::fs::remove_file(record_path(port));
+    if let Ok(path) = record_path(port) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 fn load_records() -> Vec<Record> {
-    let Ok(dir) = std::fs::read_dir(instances_dir()) else {
+    let Some(dir) = instances_dir().ok().and_then(|d| std::fs::read_dir(d).ok()) else {
         return vec![];
     };
     dir.filter_map(|e| e.ok())

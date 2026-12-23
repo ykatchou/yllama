@@ -60,14 +60,15 @@ impl Config {
     }
 }
 
-pub fn yllama_dir() -> PathBuf {
-    dirs::home_dir()
-        .expect("cannot determine home directory")
-        .join(".yllama")
+pub fn yllama_dir() -> Result<PathBuf> {
+    Ok(dirs::home_dir()
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .ok_or_else(|| anyhow::anyhow!("cannot determine home directory; set $HOME"))?
+        .join(".yllama"))
 }
 
 pub fn load() -> Result<Config> {
-    let path = yllama_dir().join("config.toml");
+    let path = yllama_dir()?.join("config.toml");
     if !path.exists() {
         return Ok(Config::default());
     }

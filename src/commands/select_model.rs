@@ -12,7 +12,7 @@ use crate::manifest::{self, ModelEntry};
 pub fn select_model(entries: &[ModelEntry]) -> Result<ModelEntry> {
     let downloaded: Vec<&ModelEntry> = entries
         .iter()
-        .filter(|e| e.downloaded && manifest::model_path(e).exists())
+        .filter(|e| e.downloaded && manifest::model_path(e).is_ok_and(|p| p.exists()))
         .collect();
 
     match downloaded.len() {

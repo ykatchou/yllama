@@ -45,7 +45,7 @@ pub fn plan(
     extra: &[String],
 ) -> Result<Plan> {
     let engine = entry.engine.engine();
-    let model_path = manifest::model_path(entry);
+    let model_path = manifest::model_path(entry)?;
     if !model_path.exists() {
         bail!(
             "Model file not found: {}\nRun `yllama models download {}` first.",
@@ -55,7 +55,7 @@ pub fn plan(
     }
     let threads = (num_cpus::get() as i32 - 2).max(1) as usize;
     let launch = engine.launch(
-        &manifest::store(),
+        &manifest::store()?,
         entry,
         &LaunchSpec {
             model: &model_path,
@@ -209,7 +209,7 @@ pub fn spawn_daemon(plan: &Plan) -> Result<std::process::Child> {
     check_engine(&plan.cfg, plan.engine)?;
 
     let mut cmd = command(plan);
-    let log = instances::log_path(plan.cfg.port);
+    let log = instances::log_path(plan.cfg.port)?;
     std::fs::create_dir_all(log.parent().unwrap())?;
     let log_file = OpenOptions::new()
         .create(true)
@@ -366,7 +366,7 @@ pub async fn wait_for_ready(
         }
         if let Ok(Some(_status)) = child.try_wait() {
             instances::unregister(plan.cfg.port);
-            let log_path = instances::log_path(plan.cfg.port);
+            let log_path = instances::log_path(plan.cfg.port).unwrap_or_default();
             let log = std::fs::read_to_string(&log_path).unwrap_or_default();
             if let Some(hint) = engine.diagnose(&log) {
                 eprintln!("\n{hint}");
@@ -431,7 +431,7 @@ async fn try_running(cfg: &Config) -> Result<Option<Running>> {
     Ok(Some(Running {
         base_url,
         engine: entry.map(|e| e.engine).unwrap_or_default(),
-        model_path: entry.map(manifest::model_path),
+        model_path: entry.and_then(|e| manifest::model_path(e).ok()),
         model,
     }))
 }
